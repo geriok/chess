@@ -6,6 +6,8 @@ import { fill, fmtDate, h, pct, segmented } from '../ui.js';
 import { deSan, mean } from '../util.js';
 import { PLACEMENT_GAMES, inPlacement } from '../placement.js';
 import { disconnect } from '../filesync.js';
+import { disconnectGithub } from '../githubsync.js';
+import { githubSection } from './github.js';
 import { fileLine } from './file.js';
 import { restartPlacement } from './play.js';
 
@@ -85,13 +87,14 @@ function dataSection(settings, profile, reload) {
   };
   const reset = async (e) => {
     const b = e.currentTarget;
-    if (b.dataset.sure) { await disconnect(); await clearAll(); return reload(); }
+    if (b.dataset.sure) { await disconnect(); await disconnectGithub(); await clearAll(); return reload(); }
     b.dataset.sure = '1'; b.textContent = 'Wirklich alles löschen?';
     setTimeout(() => { delete b.dataset.sure; b.textContent = 'Alles löschen'; }, 4000);
   };
   return h('section.wide.data-section',
     h('h2', 'Speichern und Ton'),
     h('p.muted', 'Rating, Partien, Fehler und Training. Beim Laden kommt der Inhalt der Datei zu deinem Stand dazu, es geht nichts verloren.'),
+    githubSection(reload),
     fileLine(reload),
     h('div.actions',
       h('button.btn', { type: 'button', onclick: save }, 'Kopie herunterladen'),

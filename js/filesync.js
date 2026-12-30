@@ -48,11 +48,11 @@ function sync() {
   return chain;
 }
 
-store.onChange = () => {
+store.listeners.add(() => {
   if (!handle || file.state === 'locked') return;
   clearTimeout(timer);
   timer = setTimeout(sync, 400);
-};
+});
 
 async function connect(pick) {
   let picked;

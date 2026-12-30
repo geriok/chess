@@ -1,4 +1,4 @@
-// Arbeitsspeicher im Browser (IndexedDB). Dauerhaft liegt alles in deiner Datei, siehe filesync.js.
+// Arbeitsspeicher im Browser (IndexedDB). Dauerhaft liegt alles in deiner Datei, siehe filesync.js und githubsync.js.
 import { check, merge } from './merge.js';
 
 let dbPromise;
@@ -22,8 +22,9 @@ async function tx(store, mode, fn) {
   });
 }
 
-/** onChange wird nach jeder Änderung an speicherwürdigen Daten gerufen (siehe filesync.js). */
-export const store = { onChange: null };
+/** Wird nach jeder Änderung an speicherwürdigen Daten gerufen (filesync.js, githubsync.js). */
+export const store = { listeners: new Set() };
+const changed = () => { for (const fn of store.listeners) fn(); };
 const SYNCED = ['profile', 'settings', 'training', 'deleted'];
 
 export const getGame = (id) => tx('games', 'readonly', (s) => s.get(id));
@@ -31,11 +32,11 @@ export const allGames = async () => (await tx('games', 'readonly', (s) => s.getA
 export const getMeta = (key) => tx('meta', 'readonly', (s) => s.get(key));
 export async function putGame(game) {
   await tx('games', 'readwrite', (s) => s.put(game));
-  store.onChange?.();
+  changed();
 }
 export async function setMeta(key, value) {
   await tx('meta', 'readwrite', (s) => s.put(value, key));
-  if (SYNCED.includes(key)) store.onChange?.();
+  if (SYNCED.includes(key)) changed();
 }
 export async function deleteGame(id) {
   await tx('games', 'readwrite', (s) => s.delete(id));
@@ -60,7 +61,7 @@ export async function applyData(incoming) {
 }
 export async function importData(data) {
   await applyData(check(data));
-  store.onChange?.();
+  changed();
 }
 export async function clearAll() {
   await tx('games', 'readwrite', (s) => s.clear());

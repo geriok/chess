@@ -2,7 +2,7 @@
 
 Persönliches Schachtraining im Browser: Du spielst gegen einen Bot, der deine Stärke misst und sich immer ein Stück darüber einpendelt. Danach zeigt dir die Analyse, was du hättest besser machen können und welche Fehler sich wiederholen.
 
-Alles läuft lokal im Browser. Kein Konto, kein Server, keine Datenübertragung.
+Alles läuft lokal im Browser. Kein Server. Daten verlassen den Browser nur, wenn du das Speichern auf GitHub einschaltest.
 
 ## Starten
 
@@ -27,7 +27,9 @@ Am Anfang stehen fünf Testspiele. Der Bot hält dabei seine Stärke während de
 
 ## Speichern
 
-In Chrome und Edge am Computer legst du eine Datei an, und die App speichert nach jeder Partie automatisch hinein. Liegt sie in einem Cloud-Ordner, kannst du sie auf mehreren Computern nutzen: Beide Stände werden zusammengeführt. In anderen Browsern und am Handy lädst du unter „Fortschritt“ eine Kopie herunter und auf dem anderen Gerät wieder hoch.
+In Chrome und Edge am Computer legst du eine Datei an, und die App speichert nach jeder Partie automatisch hinein. Liegt sie in einem Cloud-Ordner, kannst du sie auf mehreren Computern nutzen: Beide Stände werden zusammengeführt. 
+
+Für alle Geräte, auch das Handy, gibt es unter „Fortschritt“ das Speichern auf GitHub: Die App schreibt `schach.json` über die GitHub-API in ein Repo deiner Wahl. Nimm dafür ein eigenes privates Repo und einen Zugangsschlüssel, der nur dieses Repo lesen und schreiben darf. Der Schlüssel bleibt im Browser.
 
 Der Browser hält daneben einen Arbeitsstand, damit eine angefangene Partie das Neuladen übersteht.
 

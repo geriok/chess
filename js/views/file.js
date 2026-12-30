@@ -1,4 +1,5 @@
 import { createFile, disconnect, file, openFile, supported, unlock } from '../filesync.js';
+import { github } from '../githubsync.js';
 import { fill, h } from '../ui.js';
 
 /** Zeile mit dem Zustand der Speicherdatei. reload zeigt die Ansicht mit den neuen Daten. */
@@ -10,7 +11,9 @@ export function fileLine(reload) {
     if (file.state === 'connected') after?.();
   } }, text);
   const draw = () => {
-    if (!supported) return fill(el, h('p.small.muted', 'Dieser Browser kann nicht selbst in eine Datei speichern, das können Chrome und Edge am Computer. Unter „Fortschritt“ kannst du eine Kopie herunterladen und laden.'));
+    if (github.state === 'connected' && file.state === 'none') return fill(el, h('p.small.muted', 'Speichert automatisch auf GitHub in ', h('strong', github.repo), '.'));
+    if (github.state === 'error' && file.state === 'none') return fill(el, h('p.small', `GitHub: ${github.message} `, h('a', { href: '#/fortschritt' }, 'Einstellungen')));
+    if (!supported) return fill(el, h('p.small.muted', 'Dieser Browser kann nicht selbst in eine Datei speichern, das können Chrome und Edge am Computer. Unter „Fortschritt“ kannst du stattdessen GitHub verbinden.'));
     if (file.state === 'connected') return fill(el, h('p.small.muted', 'Speichert automatisch in ', h('strong', file.name), '.'));
     if (file.state === 'locked') return fill(el, h('p.small', 'Der Browser braucht wieder deine Erlaubnis für ', h('strong', file.name), '.'), h('div.actions', button('Datei verbinden', unlock), button('Trennen', disconnect)));
     fill(el,
@@ -18,7 +21,8 @@ export function fileLine(reload) {
       h('div.actions', button('Neue Datei anlegen', createFile), button('Vorhandene öffnen', openFile)));
   };
   draw();
-  const on = () => (el.isConnected ? draw() : file.removeEventListener('change', on));
+  const on = () => (el.isConnected ? draw() : [file, github].forEach((t) => t.removeEventListener('change', on)));
   file.addEventListener('change', on);
+  github.addEventListener('change', on);
   return el;
 }

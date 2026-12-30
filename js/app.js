@@ -1,6 +1,7 @@
 import { fill, h } from './ui.js';
 import { resumePending } from './services.js';
 import { restore } from './filesync.js';
+import { restoreGithub } from './githubsync.js';
 import { playView } from './views/play.js';
 import { reviewView } from './views/review.js';
 import { gamesView } from './views/games.js';
@@ -33,7 +34,7 @@ async function route() {
 }
 addEventListener('hashchange', route);
 // Erst die Datei einlesen, dann anzeigen. Eine unlesbare Datei darf den Start nicht verhindern.
-await restore().catch(console.error);
+await Promise.all([restore(), restoreGithub()].map((p) => p.catch(console.error)));
 await route();
 navigator.storage?.persist?.();
 resumePending();
