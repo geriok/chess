@@ -29,7 +29,7 @@ Am Anfang stehen fünf Testspiele. Der Bot hält dabei seine Stärke während de
 
 In Chrome und Edge am Computer legst du eine Datei an, und die App speichert nach jeder Partie automatisch hinein. Liegt sie in einem Cloud-Ordner, kannst du sie auf mehreren Computern nutzen: Beide Stände werden zusammengeführt. 
 
-Für alle Geräte, auch das Handy, gibt es unter „Fortschritt“ das Speichern auf GitHub: Die App schreibt `schach.json` über die GitHub-API in ein Repo deiner Wahl. Nimm dafür ein eigenes privates Repo und einen Zugangsschlüssel, der nur dieses Repo lesen und schreiben darf. Der Schlüssel bleibt im Browser.
+Für alle Geräte, auch das Handy, gibt es unter „Fortschritt“ das Speichern auf GitHub: Die App schreibt `schach.json` über die GitHub-API in dieses Repo. Die Datei ist damit öffentlich lesbar. Nötig ist ein Zugangsschlüssel, der nur dieses Repo lesen und schreiben darf. Der Schlüssel bleibt im Browser.
 
 Der Browser hält daneben einen Arbeitsstand, damit eine angefangene Partie das Neuladen übersteht.
 

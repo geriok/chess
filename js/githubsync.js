@@ -5,6 +5,7 @@ import { check, merge } from './merge.js';
 import { applyData, exportAll, getMeta, setMeta, store } from './store.js';
 
 const PATH = 'schach.json';
+export const DEFAULT_REPO = 'geriok/chess'; // bewusst öffentlich, daher ohne Rückfrage
 const API = 'https://api.github.com';
 export const github = new EventTarget();
 Object.assign(github, { state: 'none', message: '', repo: '' }); // none | connected | error
@@ -91,7 +92,7 @@ export async function connectGithub(repo, token, allowPublic = false) {
   const cfg = { repo: name, token: token.trim() };
   const res = await call(cfg, '');
   if (!res.ok) throw new Error('Repo nicht gefunden, oder der Schlüssel gilt nicht dafür.');
-  if (!(await res.json()).private && !allowPublic) throw Object.assign(new Error('Dieses Repo ist öffentlich: Jeder könnte deine Partien und dein Rating sehen.'), { isPublic: true });
+  if (!(await res.json()).private && !allowPublic && name !== DEFAULT_REPO) throw Object.assign(new Error('Dieses Repo ist öffentlich: Jeder könnte deine Partien und dein Rating sehen.'), { isPublic: true });
   config = cfg;
   await setMeta('github', cfg);
   await sync();
