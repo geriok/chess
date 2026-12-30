@@ -1,0 +1,333 @@
+import { Chess } from '../../vendor/chessjs/chess.js';
+import { Board } from '../board.js';
+import { Aborted } from '../engine.js';
+import { botMove } from '../bot.js';
+import { botTarget, CHALLENGE, START_SD } from '../rating.js';
+import { relevant, terminalLine } from '../analysis.js';
+import { analyseLater, engine, events, openings, progressOf } from '../services.js';
+import { allGames, getMeta, setMeta, putGame, getGame } from '../store.js';
+import { MOTIFS } from '../motifs.js';
+import { mainWeakness, weaknessProfile } from '../weakness.js';
+import { h, fill, segmented, sound } from '../ui.js';
+import { VALUE, deSan, moveToUci, other, posKey, uciToMove } from '../util.js';
+
+const LEVELS = [
+  ['Ich kenne gerade die Regeln', 400], ['Ich spiele ab und zu', 800],
+  ['Ich spiele regelmässig', 1200], ['Ich spiele im Verein', 1700],
+];
+const CLOCKS = { none: ['Ohne Uhr', null], rapid10: ['10 min', [600, 0]], rapid15: ['15 | 10', [900, 10]], blitz: ['5 | 3', [300, 3]] };
+
+export async function playView(root) {
+  const [profile, current, settings] = await Promise.all([getMeta('profile'), getMeta('current'), getMeta('settings')]);
+  let game = null;
+  let weakness = weaknessProfile(await allGames());
+  const start = async () => {
+    weakness = weaknessProfile(await allGames());
+    game?.destroy();
+    game = null;
+    const p = await getMeta('profile');
+    if (!p) return onboarding(root, start);
+    setup(root, p, (await getMeta('settings')) ?? {}, weakness, (state) => { game = new Game(root, state, p, settings ?? {}, weakness, start); });
+  };
+  if (profile && current) game = new Game(root, current, profile, settings ?? {}, weakness, start);
+  else await start();
+  return () => game?.destroy();
+}
+
+function onboarding(root, done) {
+  const save = async (elo) => {
+    await setMeta('profile', { elo, sd: START_SD, start: elo });
+    done();
+  };
+  const input = h('input', { type: 'number', min: 100, max: 3000, step: 1, inputmode: 'numeric', placeholder: 'z. B. 1050', id: 'elo', required: true });
+  fill(root, h('section.narrow',
+    h('h1', 'Wie gut spielst du?'),
+    h('p.muted', 'Nur ein Startwert. Der Bot misst ab dem ersten Zug mit und korrigiert die Einschätzung selbst.'),
+    h('div.choices', LEVELS.map(([text, elo]) => h('button.choice', { type: 'button', onclick: () => save(elo) }, h('span', text), h('span.num.muted', `ca. ${elo}`)))),
+    h('form.inline', { onsubmit: (e) => { e.preventDefault(); save(Number(input.value)); } },
+      h('label', { for: 'elo' }, 'Oder dein Rating von chess.com'), input, h('button.btn', 'Übernehmen')),
+  ));
+}
+
+function setup(root, profile, settings, weakness, begin) {
+  const target = mainWeakness(weakness);
+  const opts = { color: settings.color ?? 'random', challenge: settings.challenge ?? 'normal', clock: settings.clock ?? 'none' };
+  const hint = h('p.muted');
+  const showHint = () => {
+    const c = CHALLENGE[opts.challenge];
+    hint.textContent = `Startet bei etwa ${Math.round(profile.elo + c.margin)}, ${c.hint}. Spielst du besser als sonst, zieht der Bot mit.`;
+  };
+  showHint();
+  fill(root, h('section.narrow',
+    h('h1', 'Neue Partie'),
+    h('p.lead', 'Dein geschätztes Rating: ', h('strong.num', Math.round(profile.elo)), h('span.muted.num', ` ± ${Math.round(profile.sd)}`)),
+    h('div.field', h('span.label', 'Farbe'), segmented([['w', 'Weiss'], ['random', 'Zufall'], ['b', 'Schwarz']], opts.color, (v) => { opts.color = v; }, 'Farbe')),
+    h('div.field', h('span.label', 'Gegner'), segmented(Object.entries(CHALLENGE).map(([k, c]) => [k, c.label]), opts.challenge, (v) => { opts.challenge = v; showHint(); }, 'Gegner'), hint,
+      h('p.muted', target ? ['Er kennt deine Partien und prüft dich vor allem hier: ', h('strong', MOTIFS[target].title), '.'] : 'Nach deiner ersten analysierten Partie zielt er auch auf deine Schwächen.')),
+    h('div.field', h('span.label', 'Bedenkzeit'), segmented(Object.entries(CLOCKS).map(([k, c]) => [k, c[0]]), opts.clock, (v) => { opts.clock = v; }, 'Bedenkzeit')),
+    h('button.btn.primary.big', { type: 'button', onclick: async () => {
+      await setMeta('settings', { ...settings, ...opts });
+      const tc = CLOCKS[opts.clock][1];
+      begin({
+        id: `g${Date.now()}`, date: Date.now(), challenge: opts.challenge, rated: true,
+        color: opts.color === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : opts.color,
+        moves: [], times: [], bots: [], losses: {},
+        clock: tc && { inc: tc[1], w: tc[0], b: tc[0] },
+      });
+    } }, 'Partie starten'),
+  ));
+}
+
+const START = { p: 8, n: 2, b: 2, r: 2, q: 1 };
+/** Geschlagene Figuren und Materialvorsprung aus Sicht von color. */
+function captured(chess, color) {
+  const left = { w: {}, b: {} };
+  for (const row of chess.board()) for (const p of row) if (p) left[p.color][p.type] = (left[p.color][p.type] ?? 0) + 1;
+  const gone = [];
+  let lead = 0;
+  for (const t of ['p', 'n', 'b', 'r', 'q']) {
+    const foe = left[other(color)][t] ?? 0;
+    for (let i = foe; i < START[t]; i++) gone.push(t);
+    lead += ((left[color][t] ?? 0) - foe) * VALUE[t];
+  }
+  const glyph = { p: '♟', n: '♞', b: '♝', r: '♜', q: '♛' };
+  return h('span.captured', { 'data-side': other(color) }, gone.map((t) => h('i', glyph[t])), lead > 0 && h('span.num.muted', `+${lead}`));
+}
+
+class Game {
+  constructor(root, state, profile, settings, weakness, restart) {
+    Object.assign(this, { root, state, profile, settings, weakness, restart });
+    this.chess = new Chess();
+    for (const u of state.moves) this.chess.move(uciToMove(u));
+    this.life = new AbortController();
+    this.board = new Board({ orientation: state.color, premove: true, onMove: (u) => this.playerMove(u) });
+    this.top = h('div.player');
+    this.bottom = h('div.player');
+    this.moves = h('div.moves', { tabindex: 0, 'aria-label': 'Züge' });
+    this.side = h('div.panel-body');
+    this.hintArrow = null;
+    fill(root, h('section.table',
+      h('div.board-col', this.top, this.board.el, this.bottom),
+      h('aside.panel', this.side)));
+    this.panel();
+    if (!state.moves.length) engine().newGame();
+    this.onEngineError = () => fill(this.side, h('p', 'Die Schach-Engine konnte nicht geladen werden. Lade die Seite neu. Falls du die Datei direkt geöffnet hast: Starte sie über „npm start“.'));
+    events.addEventListener('engine-error', this.onEngineError);
+    this.timer = setInterval(() => this.tick(), 200);
+    this.next();
+  }
+
+  get myTurn() { return this.chess.turn() === this.state.color; }
+  save() { return setMeta('current', this.state); }
+
+  next() {
+    this.turnStart = performance.now();
+    this.render();
+    if (this.chess.isGameOver()) return this.finish(...this.outcome());
+    if (this.myTurn) this.think();
+    else this.reply();
+  }
+
+  /** Während du nachdenkst, bewertet die Engine die Stellung – das ist der Massstab für deinen Zug. */
+  think() {
+    this.thinking = new AbortController();
+    this.before = engine().analyse(this.chess.fen(), { depth: 14, multipv: 1, signal: this.thinking.signal, partial: true });
+    this.before.catch(() => {});
+    this.board.playPremove();
+  }
+
+  clockLeft(color) {
+    const c = this.state.clock;
+    if (!c) return null;
+    const running = !this.over && this.chess.turn() === color;
+    return Math.max(0, c[color] - (running ? (performance.now() - this.turnStart) / 1000 : 0));
+  }
+
+  push(uci) {
+    const color = this.chess.turn();
+    const spent = (performance.now() - this.turnStart) / 1000;
+    const move = this.chess.move(uciToMove(uci));
+    this.state.moves.push(moveToUci(move));
+    this.state.times.push(Math.round(spent * 10) / 10);
+    if (this.state.clock) this.state.clock[color] = Math.max(0, this.state.clock[color] - spent) + this.state.clock.inc;
+    if (this.settings.sound !== false) sound(this.chess.inCheck() ? 'check' : move.captured ? 'capture' : 'move');
+    this.hintArrow = null;
+    this.save();
+    return move;
+  }
+
+  playerMove(uci) {
+    if (this.over || !this.myTurn) return;
+    this.thinking?.abort();
+    this.push(uci);
+    this.next();
+  }
+
+  async reply() {
+    const ply = this.state.moves.length;
+    const signal = this.life.signal;
+    const fen = this.chess.fen();
+    const started = performance.now();
+    try {
+      let playerWin = 50;
+      if (ply > 0) {
+        const after = await engine().analyse(fen, { depth: 12, signal });
+        playerWin = 100 - after.lines[0].win;
+        const before = await this.before;
+        // Buchzüge zählen nicht: Auswendig Gelerntes sagt wenig über die Stärke.
+        const inBook = (await openings())[posKey(fen)] !== undefined;
+        if (before?.lines[0] && !inBook && relevant(before.lines[0].win)) {
+          this.state.losses[ply - 1] = Math.max(0, before.lines[0].win - playerWin);
+        }
+      }
+      if (signal.aborted || this.state.moves.length !== ply) return;
+      const elo = botTarget(this.profile, { losses: Object.values(this.state.losses), playerWin, challenge: this.state.challenge, previous: this.state.bots.at(-1) ?? null });
+      this.playerWin = playerWin;
+      this.botElo = elo;
+      this.strips();
+      const last = this.chess.history({ verbose: true }).at(-1);
+      const uci = await botMove(engine(), fen, elo, { recapture: last?.captured ? last.to : null, signal, profile: this.weakness });
+      const wait = 450 + Math.random() * 700 - (performance.now() - started);
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      if (signal.aborted || this.over || this.state.moves.length !== ply) return;
+      this.state.bots.push(elo);
+      this.push(uci);
+      this.next();
+    } catch (err) {
+      if (!(err instanceof Aborted)) throw err;
+    }
+  }
+
+  outcome() {
+    if (this.chess.isCheckmate()) return [this.myTurn ? 0 : 1, 'Schachmatt'];
+    if (this.chess.isStalemate()) return [0.5, 'Patt'];
+    if (this.chess.isThreefoldRepetition()) return [0.5, 'dreifache Stellungswiederholung'];
+    if (this.chess.isInsufficientMaterial()) return [0.5, 'zu wenig Material'];
+    return [0.5, '50-Züge-Regel'];
+  }
+
+  tick() {
+    if (!this.state.clock || this.over) return;
+    const c = this.chess.turn();
+    if (this.clockLeft(c) <= 0) this.finish(c === this.state.color ? 0 : 1, 'Zeitüberschreitung');
+    else this.strips();
+  }
+
+  async finish(score, reason) {
+    if (this.over) return;
+    this.over = true;
+    this.thinking?.abort();
+    const { losses, ...record } = this.state;
+    await setMeta('current', null);
+    if (this.settings.sound !== false) sound('end');
+    // Partien ohne echte Züge nicht speichern
+    this.tooShort = this.state.moves.filter((_, i) => (i % 2 === 0 ? 'w' : 'b') === this.state.color).length < 3 && reason !== 'Schachmatt';
+    this.result = { score, reason };
+    if (!this.tooShort) {
+      await putGame({ ...record, score, reason });
+      analyseLater(this.state.id);
+      this.onProgress = (e) => { if (e.detail.id === this.state.id) this.panel(); };
+      for (const t of ['progress', 'reviewed', 'failed']) events.addEventListener(t, this.onProgress);
+    }
+    this.render();
+    this.panel();
+  }
+
+  async hint() {
+    this.state.rated = false;
+    const res = await engine().analyse(this.chess.fen(), { depth: 14, signal: this.life.signal }).catch(() => null);
+    if (!res || !this.myTurn) return;
+    this.hintArrow = { uci: res.best, brush: 'blue' };
+    this.save();
+    this.render();
+    this.panel();
+  }
+
+  takeback() {
+    if (!this.myTurn || this.state.moves.length < 2) return;
+    this.thinking?.abort();
+    for (let i = 0; i < 2; i++) { this.chess.undo(); this.state.moves.pop(); this.state.times.pop(); delete this.state.losses[this.state.moves.length]; }
+    this.state.bots.pop();
+    this.state.rated = false;
+    this.hintArrow = null;
+    this.save();
+    this.panel();
+    this.next();
+  }
+
+  async offerDraw(btn) {
+    const line = terminalLine(this.chess.fen()) ?? (await engine().analyse(this.chess.fen(), { depth: 12, signal: this.life.signal }).catch(() => null))?.lines[0];
+    if (!line || this.over || !this.myTurn) return;
+    if (this.state.moves.length >= 40 && line.win >= 44) this.finish(0.5, 'Einigung');
+    else { btn.textContent = 'Abgelehnt'; btn.disabled = true; setTimeout(() => { btn.textContent = 'Remis anbieten'; btn.disabled = false; }, 2000); }
+  }
+
+  strips() {
+    const me = this.state.color;
+    const row = (el, color, name, rating) => {
+      const left = this.clockLeft(color);
+      const m = left !== null && `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;
+      const key = `${name}|${rating}|${m}|${this.chess.fen()}|${this.over}`;
+      if (el.dataset.key === key) return;
+      el.dataset.key = key;
+      fill(el, h('span.name', name), h('span.num.muted', rating), captured(this.chess, color), m && h('span.clock.num', { 'data-active': !this.over && this.chess.turn() === color, 'data-low': left < 30 }, m));
+    };
+    const bot = this.botElo ?? this.state.bots.at(-1) ?? botTarget(this.profile, { losses: [], challenge: this.state.challenge });
+    row(this.top, other(me), 'Bot', `spielt auf ${bot}`);
+    row(this.bottom, me, 'Du', `${Math.round(this.profile.elo)}`);
+  }
+
+  render() {
+    this.board.set({
+      fen: this.chess.fen(), lastMove: this.state.moves.at(-1),
+      movable: this.over ? null : this.state.color,
+      arrows: this.hintArrow ? [this.hintArrow] : [],
+    });
+    this.strips();
+    const san = this.chess.history();
+    fill(this.moves, san.map((m, i) => [i % 2 === 0 && h('span.no.num', `${i / 2 + 1}.`), h('span.mv', { 'data-current': i === san.length - 1 }, deSan(m))]));
+    this.moves.scrollTop = this.moves.scrollHeight;
+  }
+
+  async panel() {
+    if (!this.over) {
+      const confirmResign = (e) => {
+        const b = e.currentTarget;
+        if (b.dataset.sure) return this.finish(0, 'Aufgabe');
+        b.dataset.sure = '1'; b.textContent = 'Wirklich aufgeben?';
+        setTimeout(() => { delete b.dataset.sure; b.textContent = 'Aufgeben'; }, 3000);
+      };
+      fill(this.side, this.moves,
+        h('div.actions',
+          h('button.btn', { type: 'button', onclick: () => this.takeback() }, 'Zurücknehmen'),
+          h('button.btn', { type: 'button', onclick: () => this.hint() }, 'Tipp'),
+          h('button.btn', { type: 'button', onclick: (e) => this.offerDraw(e.currentTarget) }, 'Remis anbieten'),
+          h('button.btn', { type: 'button', onclick: confirmResign }, 'Aufgeben')),
+        h('p.small.muted', this.state.rated ? 'Gewertet. Tipps und Zurücknehmen machen die Partie ungewertet.' : 'Ungewertet, zählt aber für deine Fehleranalyse.'));
+      return;
+    }
+    const { score, reason } = this.result;
+    const saved = this.tooShort ? null : await getGame(this.state.id);
+    const p = progressOf(this.state.id) ?? 0;
+    const change = saved?.rating && Math.round(saved.rating.after) - Math.round(saved.rating.before);
+    fill(this.side,
+      h('div.result', h('h2', score === 1 ? 'Gewonnen' : score === 0 ? 'Verloren' : 'Remis'), h('p.muted', reason)),
+      saved?.review && h('p.lead.num', saved.rating ? [`Rating ${Math.round(saved.rating.after)} `, h('span.muted', `(${change > 0 ? '+' : change < 0 ? '−' : '±'}${Math.abs(change)})`)] : 'Ungewertete Partie'),
+      this.tooShort ? h('p.muted', 'Zu kurz für eine Analyse, die Partie wird nicht gespeichert.')
+        : saved?.review ? h('a.btn.primary.big', { href: `#/partie/${this.state.id}` }, 'Analyse ansehen')
+          : h('div', h('progress', { max: 1, value: p, 'aria-label': 'Analyse' }), h('p.small.muted.num', `Analyse läuft, ${Math.round(p * 100)} %`)),
+      h('button.btn.big', { type: 'button', onclick: this.restart }, 'Neue Partie'),
+      this.moves);
+    this.moves.scrollTop = this.moves.scrollHeight;
+  }
+
+  destroy() {
+    this.life.abort();
+    this.thinking?.abort();
+    clearInterval(this.timer);
+    events.removeEventListener('engine-error', this.onEngineError);
+    if (this.onProgress) for (const t of ['progress', 'reviewed', 'failed']) events.removeEventListener(t, this.onProgress);
+    this.board.destroy();
+  }
+}
+

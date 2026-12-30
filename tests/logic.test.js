@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Chess } from '../vendor/chessjs/chess.js';
+import { parseInfo, winPct } from '../js/engine.js';
+import { exchange, isBackRankMate, isFork, phaseOf, pinOrSkewer } from '../js/tactics.js';
+import { accuracy, explain } from '../js/analysis.js';
+import { botTarget, qualityElo, updateRating } from '../js/rating.js';
+import { pickMove, spreadFor } from '../js/bot.js';
+import { errorSummary, schedule, trainingItems } from '../js/stats.js';
+import { focusWeights, mainWeakness, tests, weaknessProfile } from '../js/weakness.js';
+import { MOTIFS } from '../js/motifs.js';
+
+test('UCI-Zeilen werden gelesen, Schranken ignoriert', () => {
+  const l = parseInfo('info depth 8 seldepth 16 multipv 2 score cp -65 nodes 1 nps 1 hashfull 4 time 3 pv c2c3 g8f6');
+  assert.deepEqual([l.depth, l.multipv, l.line.cp, l.line.pv], [8, 2, -65, ['c2c3', 'g8f6']]);
+  assert.equal(parseInfo('info depth 8 seldepth 9 multipv 1 score cp 5 lowerbound nodes 1 pv e2e4'), null);
+  assert.equal(winPct({ mate: 3 }), 100);
+  assert.equal(winPct({ mate: -1 }), 0);
+  assert.equal(winPct({ cp: 0 }), 50);
+});
+
+test('Abtausch-Bilanz', () => {
+  assert.equal(exchange('4k3/8/8/3q4/8/4N3/8/4K3 w - - 0 1', 'd5'), 9);
+  assert.equal(exchange('4k3/8/4p3/3p4/8/4N3/8/4K3 w - - 0 1', 'd5'), 0); // Bauer gedeckt
+});
+
+test('Gabel, Spiess, Fesselung, Grundreihenmatt', () => {
+  const mv = (fen, san) => { const c = new Chess(fen); return c.move(san); };
+  assert.equal(isFork(mv('r3k3/8/8/3N4/8/8/8/4K3 w - - 0 1', 'Nc7+')).length, 2);
+  assert.equal(isFork(mv('4k3/8/8/3N4/8/8/8/4K3 w - - 0 1', 'Nc7+')), null);
+  assert.equal(pinOrSkewer(mv('4k3/8/2n5/8/8/8/4B3/4K3 w - - 0 1', 'Bb5')).kind, 'pin');
+  assert.equal(pinOrSkewer(mv('4q3/8/4k3/8/8/8/8/R6K w - - 0 1', 'Re1+')).kind, 'skewer');
+  const c = new Chess('6k1/5ppp/8/8/8/8/8/R6K w - - 0 1'); c.move('Ra8#');
+  assert.equal(isBackRankMate(c), true);
+  assert.equal(phaseOf('4k3/8/8/8/8/8/8/R6K w - - 0 1', 80), 'endgame');
+});
+
+test('Fehler werden richtig benannt', () => {
+  const name = (fen, san, best, reply, extra = {}) => {
+    const c = new Chess(fen); const move = c.move(san);
+    return explain({ fen, move, prev: null, before: [best], after: [reply], missed: false, phase: 'middlegame', ply: 30, ...extra });
+  };
+  const hung = name('4k3/8/4p3/8/8/2N5/PP6/4K3 w - - 0 1', 'Nd5', { cp: 300, win: 75, pv: ['c3e4'] }, { cp: 0, win: 50, pv: ['e6d5'] });
+  assert.equal(hung.motif, 'hungPiece');
+  assert.match(hung.text, /Springer steht auf d5/);
+  const mate = name('6k1/5ppp/8/8/8/8/r4PPP/1R4K1 w - - 0 1', 'Rd1', { cp: 0, win: 50, pv: ['h2h3'] }, { mate: 1, win: 100, pv: ['a2a1'] });
+  assert.equal(mate.motif, 'allowedMate');
+  const missed = name('6k1/5ppp/8/8/8/8/5PPP/1R4K1 w - - 0 1', 'h3', { mate: 1, win: 100, pv: ['b1b8'] }, { cp: -500, win: 14, pv: ['g7g6'] }, { missed: true });
+  assert.equal(missed.motif, 'missedMate');
+  for (const r of [hung, mate, missed]) assert.ok(MOTIFS[r.motif] && r.idea);
+});
+
+test('Genauigkeit und Rating reagieren in die richtige Richtung', () => {
+  assert.ok(accuracy([0, 0, 0]) > 99);
+  assert.ok(accuracy([0, 40, 0]) < accuracy([0, 5, 0]));
+  assert.ok(qualityElo(2) > qualityElo(6) && qualityElo(6) > qualityElo(15));
+  const s = { elo: 1000, sd: 200 }, g = { oppElo: 1150, avgLoss: 7, relevantMoves: 0 };
+  assert.ok(updateRating(s, { ...g, score: 1 }).elo > 1000);
+  assert.ok(updateRating(s, { ...g, score: 0 }).elo < 1000);
+  assert.ok(updateRating(s, { ...g, score: 0 }).sd < 201);
+});
+
+test('Der Bot bleibt über dir und zieht mit', () => {
+  const s = { elo: 1000, sd: 150 };
+  const start = botTarget(s, { losses: [] });
+  assert.equal(start, 1150);
+  assert.ok(botTarget(s, { losses: Array(20).fill(0.5) }) > start);
+  assert.ok(botTarget(s, { losses: Array(20).fill(25) }) < start);
+  assert.ok(botTarget(s, { losses: [], playerWin: 90 }) > start);
+  assert.ok(botTarget(s, { losses: [], playerWin: 99, previous: 1150 }) <= 1270);
+  for (let e = 250; e < 1600; e += 50) assert.ok(spreadFor(e) >= spreadFor(e + 50));
+});
+
+test('Zugwahl: stark spielt fast immer den besten Zug, schwach streut', () => {
+  const lines = [{ move: 'a2a3', win: 60 }, { move: 'b2b3', win: 45 }, { move: 'c2c3', win: 10 }];
+  const rate = (spread) => { let n = 0; for (let i = 0; i < 4000; i++) n += pickMove(lines, spread) === 'a2a3'; return n / 4000; };
+  assert.ok(rate(1) > 0.97);
+  assert.ok(rate(60) < 0.5);
+});
+
+test('Fehlerstatistik und Trainingsplan', () => {
+  const ply = (o) => ({ san: 'Nf3', uci: 'g1f3', loss: 0, cls: 'best', color: 'w', ...o });
+  const game = { id: 'a', date: 1, color: 'w', review: { plies: [ply({ loss: 30, cls: 'blunder', motif: 'hungPiece', habits: ['fast'] }), ply({ color: 'b', loss: 50, cls: 'blunder', motif: 'allowedMate' }), ply({ loss: 10, cls: 'mistake', motif: 'allowedFork' })] } };
+  const sum = errorSummary([game]);
+  assert.deepEqual(sum.motifs.map((m) => m.key), ['hungPiece', 'allowedFork']);
+  assert.equal(sum.motifs[0].share, 0.75);
+  assert.equal(sum.habits[0].key, 'fast');
+  assert.equal(trainingItems([game]).length, 2);
+  assert.equal(trainingItems([game], {}, 'allowedFork').length, 1);
+  const s1 = schedule(undefined, true, 0), s2 = schedule(s1, true, 0);
+  assert.ok(s2.due > s1.due && s1.box === 1);
+  assert.equal(schedule(s2, false, 0).box, 0);
+});
+
+test('Der Bot zielt auf deine Schwächen und lässt gelöste Fallen fallen', () => {
+  const plies = (cls) => [
+    { san: 'e4', uci: 'e2e4', color: 'w', cls: 'book', loss: 0 }, { san: 'e5', uci: 'e7e5', color: 'b', cls: 'book', loss: 0 },
+    { san: 'Ke2', uci: 'e1e2', color: 'w', cls, loss: cls === 'blunder' ? 25 : 0, motif: 'allowedFork', habits: [] }];
+  const side = { accuracy: 50, phases: {} };
+  const game = (cls) => ({ id: cls, date: 1, color: 'w', moves: ['e2e4', 'e7e5', 'e1e2', 'g8f6'], review: { plies: [...plies(cls), { san: 'Nf6', uci: 'g8f6', color: 'b', cls: 'best', loss: 0 }], w: side, b: side } });
+  const after = new Chess(); after.move('e4');
+  const lines = [{ move: 'c7c5', win: 48 }, { move: 'e7e5', win: 47 }];
+  const weak = weaknessProfile([game('blunder')]);
+  assert.equal(mainWeakness(weak), 'allowedFork');
+  const w = focusWeights(after.fen(), lines, weak);
+  assert.ok(w[1] > w[0]);
+  assert.deepEqual(focusWeights(after.fen(), lines, weaknessProfile([game('blunder'), game('best')])), [1, 1]);
+  // Gabelzug wird bevorzugt, aber nie auf Kosten der Stellung
+  const fork = 'r3k3/8/8/3N4/8/8/8/4K3 w - - 0 1';
+  assert.ok(focusWeights(fork, [{ move: 'e1e2', win: 80 }, { move: 'd5c7', win: 79 }], weak)[1] > 1);
+  assert.equal(focusWeights(fork, [{ move: 'e1e2', win: 80 }, { move: 'd5c7', win: 60 }], weak)[1], 1);
+  assert.ok(tests(new Chess(fork).move('Nc7+')).includes('allowedFork'));
+});
