@@ -59,7 +59,7 @@ export const CHALLENGE = {
 export function botTarget(state, { losses, playerWin = 50, challenge = 'normal', previous = null }) {
   const n = losses.length;
   const live = blendQuality(state, n ? losses.reduce((a, b) => a + b, 0) / n : 0, n);
-  const pressure = clamp((playerWin - 55) / 40, 0, 1) * 250;
+  const pressure = clamp((playerWin - 55) / 40, 0, 1) * 100; // nur leicht: Gut spielen soll sich lohnen
   let elo = live.elo + CHALLENGE[challenge].margin + pressure;
   if (previous !== null) elo = clamp(elo, previous - 60, previous + 120);
   return Math.round(clamp(elo, 250, 3190));

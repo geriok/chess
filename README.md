@@ -38,7 +38,7 @@ Der Browser hält daneben einen Arbeitsstand, damit eine angefangene Partie das 
 
 1. Nach jedem deiner Züge misst Stockfish, wie viel Gewinnchance er gekostet hat. Buchzüge und längst entschiedene Stellungen zählen nicht.
 2. Daraus und aus deinem bisherigen Rating entsteht eine laufende Schätzung (`js/rating.js`).
-3. Der Bot spielt den nächsten Zug mit dieser Schätzung plus Vorsprung (60, 150 oder 300 Punkte). Stehst du besser, legt er bis zu 250 Punkte nach.
+3. Der Bot spielt den nächsten Zug mit dieser Schätzung plus Vorsprung (60, 150 oder 300 Punkte). Stehst du besser, legt er bis zu 100 Punkte nach.
 4. Nach der Partie fliessen Ergebnis und Zugqualität in dein Rating ein.
 5. Aus deinen letzten 20 Partien entsteht ein Schwächenprofil (`js/weakness.js`). Unter ähnlich guten Zügen bevorzugt der Bot jene, die dich dort prüfen: Gabeln, Drohungen, Fesselungen, Angriffe auf den König oder Abtausch ins Endspiel. Eröffnungsstellungen, in denen du danebengegriffen hast, spielt er wieder an, bis du sie löst.
 
