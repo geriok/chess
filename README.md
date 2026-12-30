@@ -42,7 +42,7 @@ Der Browser hält daneben einen Arbeitsstand, damit eine angefangene Partie das 
 4. Nach der Partie fliessen Ergebnis und Zugqualität in dein Rating ein.
 5. Aus deinen letzten 20 Partien entsteht ein Schwächenprofil (`js/weakness.js`). Unter ähnlich guten Zügen bevorzugt der Bot jene, die dich dort prüfen: Gabeln, Drohungen, Fesselungen, Angriffe auf den König oder Abtausch ins Endspiel. Eröffnungsstellungen, in denen du danebengegriffen hast, spielt er wieder an, bis du sie löst.
 
-Unter 1600 wählt der Bot aus allen legalen Zügen und greift je nach Stärke öfter daneben (`js/bot.js`). Darüber übernimmt Stockfishs eigene Stärkebegrenzung.
+Unter 1600 wählt der Bot aus allen legalen Zügen und greift je nach Stärke öfter daneben (`js/bot.js`). Offensichtliche Geschenke macht er selten, er übersieht eher Tricks, die du finden musst. Darüber übernimmt Stockfishs eigene Stärkebegrenzung.
 
 Das Rating ist eine Schätzung auf der Skala von Stockfishs UCI_Elo und nicht mit chess.com abgeglichen. Es kann dort um einige hundert Punkte abweichen.
 

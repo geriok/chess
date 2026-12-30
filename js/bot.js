@@ -11,8 +11,9 @@ export const FULL_ENGINE_ELO = 1600;
 export const BOT_DEPTH = 6;
 
 // [Elo, Streuung] – gemessen mit tools/calibrate.js, verankert an Stockfishs UCI_Elo.
-// Rund 17 Partien je Paarung, also grob ±100 Punkte genau.
-export const CALIBRATION = [[110, 90], [380, 40], [730, 20], [1080, 11], [1350, 6], [1865, 3]];
+// 631 Partien, zwischen 860 und 1640 auf etwa ±50 Punkte genau. Darunter geschätzt: Bei 90
+// übersieht der Bot jedes Geschenk und spielt wie die erste Fassung (Elo 110).
+export const CALIBRATION = [[110, 90], [860, 48], [1070, 33], [1180, 23], [1300, 16], [1440, 11], [1640, 7]];
 
 export function spreadFor(elo) {
   const t = CALIBRATION;
