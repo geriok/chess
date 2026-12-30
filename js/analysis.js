@@ -129,6 +129,14 @@ function explainPly(plies, evals, pos, i) {
   return explain({ fen: pos[i].fen, move: pos[i + 1].move, prev: pos[i].move, before: evals[i], after: evals[i + 1], missed: plies[i].winAfter >= earlier - 5, phase: plies[i].phase, ply: i });
 }
 
+/** Alles, was der Coach zu Halbzug i braucht (coach.js). */
+export function lessonInput(game, i) {
+  const { plies, evals } = game.review;
+  const pos = positions(game.moves.slice(0, i + 1));
+  const earlier = i > 0 ? 100 - plies[i - 1].winBefore : 50;
+  return { fen: pos[i].fen, move: pos[i + 1].move, prev: pos[i].move, before: evals[i], after: evals[i + 1], cls: plies[i].cls, missed: plies[i].winAfter >= earlier - 5, phase: plies[i].phase, ply: i };
+}
+
 /** Alles zum Anzeigen eines Fehlers. Texte werden frisch gebildet, damit alte Partien dieselbe Sprache sprechen. */
 export function describe(game, i) {
   const { plies, evals } = game.review;
@@ -137,7 +145,7 @@ export function describe(game, i) {
   return { text, idea, fen: pos[i].fen, move: pos[i + 1].move, best: play(pos[i].fen, evals[i][0].pv.slice(0, 1)).moves[0] ?? null };
 }
 
-function classify({ fen, move, lines, isBest, loss, winBefore, winAfter, prevLoss, book }) {
+export function classify({ fen, move, lines, isBest, loss, winBefore, winAfter, prevLoss, book }) {
   if (book && loss < 10) return 'book';
   if (new Chess(fen).moves().length === 1) return 'forced';
   if (loss >= 10) {
@@ -263,7 +271,7 @@ export function explain({ fen, move, prev, before, after, missed, phase, ply }) 
 export const sanLine = (moves) => moves.map(moveWords).join(', ');
 
 /** Kurze Begründung, warum der beste Zug gut ist. */
-function bestIdea(fen, move, line, { moves }) {
+export function bestIdea(fen, move, line, { moves }) {
   if (!move) return '';
   const san = moveWords(move);
   if (line.mate > 0) return line.mate === 1 ? `${san} setzt sofort matt.` : `${san} führt zu Matt in ${line.mate}.`;

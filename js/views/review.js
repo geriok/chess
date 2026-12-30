@@ -1,14 +1,16 @@
 import { Chess } from '../../vendor/chessjs/chess.js';
 import { Board, evalBar } from '../board.js';
-import { CLASSES, ERRORS, SERIOUS, describe, positions, terminalLine } from '../analysis.js';
+import { CLASSES, ERRORS, SERIOUS, describe, lessonInput, positions, terminalLine } from '../analysis.js';
 import { MOTIFS } from '../motifs.js';
 import { analyseLater, engine, events, progressOf } from '../services.js';
 import { getGame } from '../store.js';
 import { badge, fill, fmtWhen, h, pct, segmented } from '../ui.js';
 import { markPly, miniBoard, moveChip, moveTable } from '../moves.js';
-import { evalText, mean, moveWords, uciToMove } from '../util.js';
+import { evalText, mean, uciToMove } from '../util.js';
 import { play } from '../tactics.js';
 import { winChart } from '../charts.js';
+import { lesson } from '../coach.js';
+import { impactBar, lessonBody } from '../coachview.js';
 
 const PHASES = { opening: 'Eröffnung', middlegame: 'Mittelspiel', endgame: 'Endspiel' };
 
@@ -230,13 +232,14 @@ class Review {
     const own = p.color === this.me;
     const error = ERRORS.includes(p.cls);
     const c = CLASSES[p.cls];
-    const info = error && describe(this.game, this.ply - 1);
+    const l = own && lesson(lessonInput(this.game, this.ply - 1));
+    const info = !own && error && describe(this.game, this.ply - 1);
     fill(this.coach,
       h('div.coach-head', badge(p.cls, c.glyph, c.label), h('strong', own ? 'Du' : 'Bot'), moveChip(this.pos[this.ply].move), h('span', c.label),
         p.loss >= 1 && h('span.num.muted', `−${Math.round(p.loss)} %`)),
-      error && own && h('h3', MOTIFS[p.motif].title),
-      h('p', coachText(p, own, this.review, info?.text)),
-      info?.best && h('p.better', h('strong', 'Besser'), moveChip(info.best), own && h('span.muted', info.idea.replace(moveWords(info.best), '').trim())),
+      own && h('p.shout', l.shout),
+      l?.error ? lessonBody(l) : [h('p', coachText(p, own, this.review)), own && p.loss >= 1 && impactBar(l.impact)],
+      info?.best && h('p.better', h('strong', 'Besser'), moveChip(info.best)),
       own && p.habits?.includes('fast') && h('p.small.muted.num', `Gespielt nach nur ${p.time.toLocaleString('de-DE')} s.`),
       error && h('div.actions',
         own && h('button.btn', { type: 'button', onclick: () => this.startRetry() }, 'Selbst versuchen'),
@@ -322,8 +325,8 @@ export const legend = () => h('p.legend.small', h('span.key.bad', 'dein Zug'), h
 /** Rot: gespielt, grün: besser. */
 export const errorArrows = (d) => [{ uci: d.move.from + d.move.to, kind: 'bad' }, ...(d.best ? [{ uci: d.best.from + d.best.to, kind: 'good' }] : [])];
 
-function coachText(p, own, review, text) {
-  if (ERRORS.includes(p.cls)) return own ? text : p.cls === 'inaccuracy' ? 'Der Bot spielt ungenau.' : 'Der Bot macht einen Fehler. Das ist deine Chance.';
+function coachText(p, own, review) {
+  if (ERRORS.includes(p.cls)) return p.cls === 'inaccuracy' ? 'Der Bot spielt ungenau.' : 'Der Bot macht einen Fehler. Das ist deine Chance.';
   return {
     book: review.opening ? `Bekannte Theorie: ${review.opening.replace(/^\S+ /, '')}.` : 'Bekannte Eröffnungstheorie.',
     forced: 'Der einzige legale Zug.',

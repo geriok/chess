@@ -3,7 +3,9 @@ import { Board } from '../board.js';
 import { Aborted } from '../engine.js';
 import { botMove } from '../bot.js';
 import { botTarget, CHALLENGE, START_SD } from '../rating.js';
-import { relevant, terminalLine } from '../analysis.js';
+import { CLASSES, bestIdea, classify, relevant, terminalLine } from '../analysis.js';
+import { lesson, questions } from '../coach.js';
+import { impactBar, lessonBody } from '../coachview.js';
 import { analyseLater, engine, events, openings, progressOf } from '../services.js';
 import { allGames, getMeta, setMeta, putGame, getGame } from '../store.js';
 import { MOTIFS } from '../motifs.js';
@@ -11,7 +13,8 @@ import { PLACEMENT_GAMES, inPlacement, newPlacement, placementGames, placementOp
 import { fileLine } from './file.js';
 import { mainWeakness, weaknessProfile } from '../weakness.js';
 import { markPly, moveChip, moveTable } from '../moves.js';
-import { h, fill, segmented, sound } from '../ui.js';
+import { badge, h, fill, segmented, sound } from '../ui.js';
+import { phaseOf, play } from '../tactics.js';
 import { VALUE, moveToUci, other, posKey, uciToMove } from '../util.js';
 
 const LEVELS = [
@@ -125,6 +128,7 @@ export async function restartPlacement() {
   await setMeta('profile', { ...profile, start: profile.elo, placement: newPlacement(), updated: Date.now() });
 }
 
+const QUIET = ['good', 'excellent', 'best', 'forced', 'book'];
 const START = { p: 8, n: 2, b: 2, r: 2, q: 1 };
 /** Geschlagene Figuren und Materialvorsprung aus Sicht von color. */
 function captured(chess, color) {
@@ -163,6 +167,8 @@ class Game {
     document.addEventListener('keydown', this.key);
     this.side = h('div.panel-body');
     this.hintArrow = null;
+    this.coach = h('div.coach.live', { 'aria-live': 'polite', hidden: true });
+    this.state.live ??= {}; // Einordnung deiner Züge während der Partie
     fill(root, h('section.table',
       h('div.board-col', this.top, this.board.el, this.bottom, h('div.controls.play-nav', this.nav.back, this.lastMove, this.nav.forward)),
       h('aside.panel', this.side)));
@@ -198,7 +204,7 @@ class Game {
   /** Während du nachdenkst, bewertet die Engine die Stellung – das ist der Massstab für deinen Zug. */
   think() {
     this.thinking = new AbortController();
-    this.before = engine().analyse(this.chess.fen(), { depth: 14, multipv: 1, signal: this.thinking.signal, partial: true });
+    this.before = engine().analyse(this.chess.fen(), { depth: 14, multipv: 2, signal: this.thinking.signal, partial: true });
     this.before.catch(() => {});
     if (this.seen === null) this.board.playPremove();
   }
@@ -226,7 +232,9 @@ class Game {
   playerMove(uci) {
     if (this.over || !this.myTurn || this.seen !== null) return;
     this.thinking?.abort();
+    this.lesson = this.tip = null;
     this.push(uci);
+    this.drawCoach();
     this.next();
   }
 
@@ -234,17 +242,25 @@ class Game {
     const ply = this.state.moves.length;
     const signal = this.life.signal;
     const fen = this.chess.fen();
-    const started = performance.now();
+    let started = performance.now();
     try {
       let playerWin = 50;
       if (ply > 0) {
         const after = await engine().analyse(fen, { depth: 12, signal });
         playerWin = 100 - after.lines[0].win;
-        const before = await this.before;
+        const last = this.chess.history({ verbose: true }).at(-1);
+        let before = await this.before;
+        // Schnell gezogen: Dann kam die Engine nicht tief genug für ein faires Urteil.
+        if (!before?.lines.length || before.depth < 10) before = await engine().analyse(last.before, { depth: 12, multipv: 2, signal });
         // Buchzüge zählen nicht: Auswendig Gelerntes sagt wenig über die Stärke.
         const inBook = (await openings())[posKey(fen)] !== undefined;
         if (before?.lines[0] && !inBook && relevant(before.lines[0].win)) {
           this.state.losses[ply - 1] = Math.max(0, before.lines[0].win - playerWin);
+        }
+        if (signal.aborted || this.state.moves.length !== ply) return;
+        if (!this.state.placement) {
+          this.judge(ply - 1, last, before.lines, after.lines, inBook);
+          started = performance.now(); // Kurz stehen lassen, damit du das Urteil siehst
         }
       }
       if (signal.aborted || this.state.moves.length !== ply) return;
@@ -263,6 +279,43 @@ class Game {
     } catch (err) {
       if (!(err instanceof Aborted)) throw err;
     }
+  }
+
+  /** Ordnet deinen Zug sofort ein. Die genaue Analyse nach der Partie rechnet tiefer nach. */
+  judge(i, move, before, after, book) {
+    const winBefore = before[0].win, winAfter = 100 - after[0].win;
+    const isBest = before[0].pv[0] === moveToUci(move);
+    const loss = isBest ? 0 : Math.max(0, winBefore - winAfter);
+    const earlier = this.state.live[i - 2]?.win ?? 50; // deine Chancen vor dem letzten Botzug
+    const cls = classify({ fen: move.before, move, lines: before, isBest, loss, winBefore, winAfter, prevLoss: Math.max(0, winBefore - earlier), book });
+    this.state.live[i] = { cls, win: winAfter };
+    this.save();
+    const prev = this.chess.history({ verbose: true })[i - 1] ?? null;
+    this.lesson = { cls, loss, move, ...lesson({ fen: move.before, move, prev, before, after, cls, missed: winAfter >= earlier - 5, phase: phaseOf(move.before, i), ply: i }) };
+    this.tip = null;
+    this.drawCoach();
+    this.render();
+  }
+
+  drawCoach() {
+    const l = this.lesson, t = this.tip;
+    this.coach.hidden = !l && !t;
+    if (t) return fill(this.coach, h('div.coach-head', h('strong', 'Tipp'), moveChip(t.move)), h('p', t.idea),
+      h('ol.think', t.steps.map((s) => h('li', h('strong', s.q), h('span', s.a)))));
+    if (!l) return;
+    const explainIt = () => {
+      this.state.rated = false;
+      l.open = true;
+      this.save();
+      this.drawCoach();
+      this.panel();
+    };
+    fill(this.coach,
+      h('div.coach-head', badge(l.cls, CLASSES[l.cls].glyph, CLASSES[l.cls].label), h('strong', CLASSES[l.cls].label), moveChip(l.move)),
+      h('p.shout', l.shout),
+      l.open ? lessonBody(l) : l.loss >= 1 && impactBar(l.impact),
+      l.error && !l.open && h('div.actions', h('button.btn', { type: 'button', onclick: explainIt }, 'Erklär mir das')),
+      l.error && !l.open && this.state.rated && h('p.small.muted', 'Die Erklärung verrät dir, was droht. Danach zählt die Partie nicht mehr fürs Rating.'));
   }
 
   outcome() {
@@ -285,7 +338,7 @@ class Game {
     this.over = true;
     this.seen = null;
     this.thinking?.abort();
-    const { losses, ...record } = this.state;
+    const { losses, live, ...record } = this.state;
     await setMeta('current', null);
     if (this.settings.sound !== false) sound('end');
     // Partien ohne echte Züge nicht speichern
@@ -305,7 +358,11 @@ class Game {
     if (this.state.placement) return;
     this.state.rated = false;
     const res = await engine().analyse(this.chess.fen(), { depth: 14, signal: this.life.signal }).catch(() => null);
-    if (!res || !this.myTurn) return;
+    if (!res?.lines.length || !this.myTurn) return;
+    const fen = this.chess.fen(), { pv } = res.lines[0];
+    const line = play(fen, pv), move = line.moves[0];
+    this.tip = { move, idea: bestIdea(fen, move, res.lines[0], line), steps: questions(fen, move) };
+    this.drawCoach();
     this.seen = null;
     this.hintArrow = { uci: res.best, brush: 'blue' };
     this.save();
@@ -317,10 +374,12 @@ class Game {
     if (this.state.placement || !this.myTurn || this.state.moves.length < 2) return;
     this.thinking?.abort();
     this.seen = null;
-    for (let i = 0; i < 2; i++) { this.chess.undo(); this.state.moves.pop(); this.state.times.pop(); delete this.state.losses[this.state.moves.length]; }
+    for (let i = 0; i < 2; i++) { this.chess.undo(); this.state.moves.pop(); this.state.times.pop(); delete this.state.losses[this.state.moves.length]; delete this.state.live[this.state.moves.length]; }
     this.state.bots.pop();
     this.state.rated = false;
     this.hintArrow = null;
+    this.lesson = this.tip = null;
+    this.drawCoach();
     this.save();
     this.panel();
     this.next();
@@ -356,6 +415,7 @@ class Game {
       fen: live ? this.chess.fen() : moves[n].before, lastMove: this.state.moves[n - 1],
       movable: this.over || !live ? null : this.state.color,
       arrows: live && this.hintArrow ? [this.hintArrow] : [],
+      mark: this.state.live[n - 1] ? { square: moves[n - 1].to, cls: this.state.live[n - 1].cls } : null,
     });
     this.board.el.classList.toggle('past', !live);
     this.strips();
@@ -364,7 +424,10 @@ class Game {
     for (const b of this.nav.back) b.disabled = n === 0;
     for (const b of this.nav.forward) b.disabled = live;
     this.nav.forward[1].classList.toggle('primary', !live);
-    moveTable(this.moves, moves, { me: this.state.color, pick: (ply) => this.look(ply) });
+    moveTable(this.moves, moves, { me: this.state.color, pick: (ply) => this.look(ply), extra: (i) => {
+      const cls = this.state.live[i]?.cls;
+      return cls && !QUIET.includes(cls) && badge(cls, CLASSES[cls].glyph, CLASSES[cls].label);
+    } });
     markPly(this.moves, n);
   }
 
@@ -376,7 +439,7 @@ class Game {
         b.dataset.sure = '1'; b.textContent = 'Wirklich aufgeben?';
         setTimeout(() => { delete b.dataset.sure; b.textContent = 'Aufgeben'; }, 3000);
       };
-      fill(this.side, this.moves,
+      fill(this.side, this.coach, this.moves,
         h('div.actions',
           !this.state.placement && [h('button.btn', { type: 'button', onclick: () => this.takeback() }, 'Zurücknehmen'),
             h('button.btn', { type: 'button', onclick: () => this.hint() }, 'Tipp')],

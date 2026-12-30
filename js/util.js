@@ -28,6 +28,6 @@ export function evalText(line, turn) {
     if (line.mate === 0) return '#';
     return `${line.mate * s < 0 ? '−' : ''}M${Math.abs(line.mate)}`;
   }
-  const v = (line.cp * s) / 100;
+  const v = Math.round((line.cp * s) / 10) / 10;
   return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
 }

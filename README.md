@@ -17,7 +17,8 @@ Die App ist rein statisch und läuft auch auf GitHub Pages (Settings → Pages �
 ## Was drin ist
 
 - **Spielen:** Farbe, Vorsprung des Bots (knapp, fordernd, hart) und Bedenkzeit wählen. Mit Zurückblättern, Vorauszügen, Tipps, Zurücknehmen und Remisangebot. Eine angefangene Partie übersteht das Neuladen.
-- **Analyse:** Genauigkeit, Einordnung jedes Zugs, Grund des Fehlers in Worten, beste Folge, Bestrafung, „Selbst versuchen“ und freies Ausprobieren mit Live-Bewertung.
+- **Coach:** Ordnet jeden deiner Züge schon während der Partie ein (Patzer, brillant …) und kommentiert ihn. „Erklär mir das“ zeigt Grund, Folgen und Denkweg; danach zählt die Partie nicht mehr fürs Rating. In Testspielen schweigt er.
+- **Analyse:** Genauigkeit, Einordnung jedes Zugs, Grund des Fehlers in Worten, Gewinnchance und Material vorher/nachher, die richtigen Fragen für genau diese Stellung, beste Folge, Bestrafung, „Selbst versuchen“ und freies Ausprobieren mit Live-Bewertung.
 - **Training:** Deine eigenen Fehlerstellungen als Aufgaben, mit wachsenden Abständen wiederholt.
 - **Fortschritt:** Rating-Verlauf, häufigste Fehler mit Bild, Datum und besserem Zug, Gewohnheiten, Partiephasen, Eröffnungen. Hier findest du auch deine Speicherdatei.
 

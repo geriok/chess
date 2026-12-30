@@ -12,6 +12,8 @@ import { placementRating } from '../js/placement.js';
 import { OVERVIEW, changes, fileName, idOf, stateFile } from '../js/repofiles.js';
 import { check, merge } from '../js/merge.js';
 import { MOTIFS } from '../js/motifs.js';
+import { lesson } from '../js/coach.js';
+import { evalText } from '../js/util.js';
 
 test('UCI-Zeilen werden gelesen, Schranken ignoriert', () => {
   const l = parseInfo('info depth 8 seldepth 16 multipv 2 score cp -65 nodes 1 nps 1 hashfull 4 time 3 pv c2c3 g8f6');
@@ -153,4 +155,27 @@ test('Repo-Aufbau: eine Datei je Partie, nur Änderungen, nichts Fremdes', () =>
   assert.deepEqual(c.map((e) => [e.path, e.sha === null]), [['daten/partien/a_g3.json', true], [fileName(g('g2')), false], ['schach.json', true], [OVERVIEW, false], ['daten/stand.json', false]]);
   const after = new Map([['daten/partien/x_g1.json', 'x'], [fileName(g('g2')), 'x'], [OVERVIEW, 'x']]);
   assert.deepEqual(changes(data, after, stateFile(data)), []);
+});
+
+test('Coach: Folgen messen und die richtige Frage hervorheben', () => {
+  const learn = (fen, san, before, after, extra = {}) => {
+    const move = new Chess(fen).move(san);
+    return lesson({ fen, move, prev: null, before: [before], after: [after], cls: 'blunder', missed: false, phase: 'middlegame', ply: 30, ...extra });
+  };
+  const key = (l) => l.steps.find((s) => s.key)?.id;
+  // Dame auf ein gedecktes Feld gestellt
+  const queen = learn('4k2r/8/8/8/6Q1/8/8/4K3 w - - 0 1', 'Qh5+', { cp: 600, win: 90, pv: ['e1e2'] }, { cp: 900, win: 97, pv: ['h8h5'] });
+  assert.deepEqual([queen.bill.played.gave, queen.bill.played.net, queen.bill.better.net], [['q'], -9, 0]);
+  assert.equal(key(queen), 'landing');
+  assert.match(queen.shout, /DAME/);
+  assert.deepEqual([queen.impact.before, queen.impact.after, queen.impact.evalAfter], [90, 3, '−9.0']);
+  // Gedeckt, aber vom Bauern angegriffen: Decken reicht nicht
+  const guard = learn('4k3/8/8/4p3/3N4/8/8/3QK3 w - - 0 1', 'Qd3', { cp: 500, win: 86, pv: ['d4f3'] }, { cp: -300, win: 25, pv: ['e5d4', 'd3d4'] });
+  assert.equal(guard.motif, 'ignoredThreat');
+  assert.equal(key(guard), 'threat');
+  assert.match(guard.steps[0].a, /Decken reicht da nicht/);
+  // Gute Züge bekommen nur einen Kommentar
+  const good = learn('4k3/8/8/8/8/8/8/R3K3 w - - 0 1', 'Ra8+', { cp: 500, win: 86, pv: ['a1a8'] }, { cp: -500, win: 14, pv: ['e8e7'] }, { cls: 'best' });
+  assert.deepEqual([good.error, good.impact.before === good.impact.after], [false, true]);
+  assert.equal(evalText({ cp: 2 }, 'b'), '0.0');
 });
