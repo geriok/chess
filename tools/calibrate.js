@@ -8,14 +8,14 @@ import { pickMove, visibleGifts, BOT_DEPTH } from '../js/bot.js';
 
 const deadline = Date.now() + Number(process.argv[2] ?? 8) * 60_000;
 const FIRST = [[110, 90], [380, 40], [730, 20], [1080, 11], [1350, 6], [1865, 3]]; // Elo, Streuung der ersten Fassung
-const spreads = [3, 5, 8, 13, 22, 40, 90];
-const players = [...spreads.map((s) => ({ s })), ...FIRST.map(([elo, s]) => ({ elo, s, first: true })), ...[1320, 1600].map((elo) => ({ elo, uci: true }))];
+// 90 fehlt: Dort übersieht der Bot jedes Geschenk und ist mit der ersten Fassung identisch (Elo 110).
+const spreads = [7, 11, 16, 23, 33, 48];
+const players = [...spreads.map((s) => ({ s })), ...FIRST.map(([elo, s]) => ({ elo, s, first: true })), { elo: 1320, uci: true }];
 const n = spreads.length, first = (i) => n + i;
 const pairs = [
-  [0, first(5)], [0, first(4)], [0, n + 7], [1, first(5)], [1, first(4)], [1, n + 6], [2, first(4)], [2, first(3)], [2, n + 6],
-  [3, first(3)], [3, first(4)], [4, first(2)], [4, first(3)], [5, first(1)], [5, first(2)], [6, first(0)], [6, first(1)],
+  [0, first(5)], [0, first(4)], [1, first(4)], [1, first(5)], [1, n + 6], [2, first(4)], [2, first(3)], [2, n + 6],
+  [3, first(3)], [3, first(4)], [4, first(2)], [4, first(3)], [5, first(1)], [5, first(2)],
 ];
-for (let i = 0; i + 1 < n; i++) pairs.push([i, i + 1]);
 const score = players.map(() => players.map(() => [0, 0]));
 let next = 0;
 
@@ -33,7 +33,7 @@ async function worker() {
     const [w, b] = Math.floor(k / pairs.length) % 2 ? pair : [...pair].reverse();
     const chess = new Chess();
     await engine.newGame();
-    const strong = [w, b].every((i) => players[i].uci || players[i].s <= 13);
+    const strong = [w, b].every((i) => players[i].uci || players[i].s <= 33);
     let recapture = null, decided = 0;
     // zufällige erste Züge für Abwechslung
     for (let i = 0; i < 2; i++) { const m = chess.moves(); chess.move(m[Math.floor(Math.random() * m.length)]); }
@@ -58,6 +58,7 @@ async function worker() {
 }
 await Promise.all([1, 2, 3, 4].map(worker));
 
+console.log('Partien', next);
 // Maximum-Likelihood-Elo; feste Werte bleiben stehen
 const elo = players.map((p) => p.elo ?? 1000);
 const info = players.map(() => 0);

@@ -4,7 +4,7 @@
 
 import { Chess } from '../vendor/chessjs/chess.js';
 import { exchangeAfter } from './tactics.js';
-import { VALUE, uciToMove } from './util.js';
+import { VALUE, other, uciToMove } from './util.js';
 import { focusWeights } from './weakness.js';
 
 export const FULL_ENGINE_ELO = 1600;
@@ -32,10 +32,45 @@ function pawns({ cp = 0, mate }) {
   return Math.max(-15, Math.min(15, cp / 100));
 }
 
+/**
+ * Schlagabtausch auf sq, by schlägt zuerst. Zählt nur Angreifer und Verteidiger (keine Fesselungen),
+ * dafür viel schneller als echte Züge zu erzeugen. Verändert chess und stellt es wieder her.
+ */
+function swap(chess, sq, by) {
+  const target = chess.get(sq);
+  const removed = [];
+  const gains = [];
+  let worth = VALUE[target.type], side = by;
+  for (;;) {
+    const from = chess.attackers(sq, side).sort((a, b) => VALUE[chess.get(a).type] - VALUE[chess.get(b).type])[0];
+    if (!from) break;
+    const piece = chess.get(from);
+    // Der König darf nicht auf ein gedecktes Feld schlagen
+    if (piece.type === 'k' && chess.attackers(sq, other(side)).length) break;
+    gains.push(worth);
+    worth = VALUE[piece.type];
+    chess.remove(from); // öffnet Linien für dahinterstehende Figuren
+    removed.push([from, piece]);
+    side = other(side);
+  }
+  for (const [from, piece] of removed) chess.put(piece, from);
+  return gains.reduceRight((rest, g) => Math.max(0, g - rest), 0);
+}
+
 /** Beste Schlagbilanz der Seite am Zug, auf einem einzelnen Feld ausgerechnet. */
 function bestCapture(chess) {
+  const by = chess.turn();
   let gain = 0;
-  for (const m of chess.moves({ verbose: true })) if (m.captured && VALUE[m.captured] > gain) gain = Math.max(gain, exchangeAfter(m));
+  // Im Schach sind nur wenige Züge erlaubt, da zählt es genau
+  if (chess.inCheck()) {
+    for (const m of chess.moves({ verbose: true })) if (m.captured && VALUE[m.captured] > gain) gain = Math.max(gain, exchangeAfter(m));
+    return gain;
+  }
+  const targets = chess.board().flat().filter((p) => p && p.color !== by && p.type !== 'k').sort((a, b) => VALUE[b.type] - VALUE[a.type]);
+  for (const t of targets) {
+    if (VALUE[t.type] <= gain) break;
+    if (chess.isAttacked(t.square, by)) gain = Math.max(gain, swap(chess, t.square, by));
+  }
   return gain;
 }
 
@@ -48,10 +83,13 @@ export function visibleGifts(fen, lines) {
   const raw = ({ cp = 0, mate }) => (mate === undefined ? cp / 100 : Math.sign(mate) * 99);
   const cost = lines.map((l) => raw(lines[0]) - raw(l));
   if (Math.max(...cost) < 1) return lines.map(() => 0);
+  const chess = new Chess(fen);
   const balance = lines.map((l) => {
-    const m = new Chess(fen).move(uciToMove(l.move));
+    const m = chess.move(uciToMove(l.move));
     const got = (m.captured ? VALUE[m.captured] : 0) + (m.promotion ? VALUE[m.promotion] - 1 : 0);
-    return got - bestCapture(new Chess(m.after));
+    const balance = got - bestCapture(chess);
+    chess.undo();
+    return balance;
   });
   const top = Math.max(...balance);
   return lines.map((_, i) => (cost[i] < 1 ? 0 : Math.min(top - balance[i], cost[i])));
