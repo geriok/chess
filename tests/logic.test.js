@@ -9,6 +9,7 @@ import { pickMove, spreadFor } from '../js/bot.js';
 import { errorSummary, schedule, trainingItems } from '../js/stats.js';
 import { focusWeights, mainWeakness, tests, weaknessProfile } from '../js/weakness.js';
 import { placementRating } from '../js/placement.js';
+import { OVERVIEW, changes, fileName, idOf, stateFile } from '../js/repofiles.js';
 import { check, merge } from '../js/merge.js';
 import { MOTIFS } from '../js/motifs.js';
 
@@ -139,4 +140,17 @@ test('Zusammenführen verliert keine Partien und holt gelöschte nicht zurück',
   assert.equal(merge(fresh, B).meta.profile.elo, 1000);
   assert.equal(merge(B, fresh).meta.profile.elo, 1000);
   assert.throws(() => check({ foo: 1 }));
+});
+
+test('Repo-Aufbau: eine Datei je Partie, nur Änderungen, nichts Fremdes', () => {
+  const g = (id, more = {}) => ({ id, date: new Date(2026, 11, 30, 10, 51).getTime(), color: 'w', score: 1, reason: 'Schachmatt', moves: [], bots: [800], review: { w: { accuracy: 90 } }, ...more });
+  assert.equal(fileName(g('g1')), 'daten/partien/2026-12-30_10-51_weiss_sieg_g1.json');
+  assert.equal(idOf(fileName(g('g1'))), 'g1');
+  assert.equal(idOf('js/app.js'), null);
+  const data = { meta: { profile: { elo: 1 }, deleted: ['g3'] }, games: [g('g1'), g('g2'), g('offen', { review: undefined })] };
+  const tree = new Map([['js/app.js', 'x'], ['daten/partien/2026-12-30_09-51_weiss_sieg_g1.json', 'x'], ['daten/partien/a_g3.json', 'x'], ['daten/partien/a_fremd.json', 'x'], [OVERVIEW, 'x'], ['schach.json', 'x']]);
+  const c = changes(data, tree, null);
+  assert.deepEqual(c.map((e) => [e.path, e.sha === null]), [['daten/partien/a_g3.json', true], [fileName(g('g2')), false], ['schach.json', true], [OVERVIEW, false], ['daten/stand.json', false]]);
+  const after = new Map([['daten/partien/x_g1.json', 'x'], [fileName(g('g2')), 'x'], [OVERVIEW, 'x']]);
+  assert.deepEqual(changes(data, after, stateFile(data)), []);
 });

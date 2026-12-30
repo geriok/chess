@@ -1,10 +1,10 @@
-// Speichert den Stand als Datei in einem GitHub-Repo, damit alle Geräte ihn teilen.
+// Speichert den Stand in einem GitHub-Repo, damit alle Geräte ihn teilen (Aufbau: repofiles.js).
 // Der Zugangsschlüssel bleibt in diesem Browser: Er landet nie in der Speicherdatei
 // und geht nur an api.github.com.
 import { check, merge } from './merge.js';
+import { LEGACY, STATE, changes, idOf } from './repofiles.js';
 import { applyData, exportAll, getMeta, setMeta, store } from './store.js';
 
-const PATH = 'schach.json';
 export const DEFAULT_REPO = 'geriok/chess'; // bewusst öffentlich, daher ohne Rückfrage
 const API = 'https://api.github.com';
 export const github = new EventTarget();
@@ -29,38 +29,65 @@ async function call(cfg, path, { method = 'GET', accept = 'application/vnd.githu
   return res;
 }
 
-function toBase64(text) {
-  const bytes = new TextEncoder().encode(text);
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(bin);
+async function json(cfg, path, options) {
+  const res = await call(cfg, path, options);
+  if (!res.ok) throw new Error(res.status === 404 ? 'Repo oder Branch nicht gefunden, oder der Schlüssel gilt nicht dafür.' : `GitHub antwortet mit Fehler ${res.status}.`);
+  return res.json();
 }
 
-/** Ein Abgleich: lesen, zusammenführen, schreiben. Liefert false, wenn jemand dazwischenkam. */
-async function round(cfg) {
-  const info = await call(cfg, `/contents/${PATH}`, { accept: 'application/vnd.github.object+json' });
-  let sha, text = '';
-  if (info.ok) {
-    sha = (await info.json()).sha;
-    // Als Blob über die sha gelesen: gehört sicher zusammen und klappt auch über 1 MB
-    const raw = await call(cfg, `/git/blobs/${sha}`, { accept: 'application/vnd.github.raw+json' });
-    if (!raw.ok) throw new Error(`GitHub antwortet mit Fehler ${raw.status}.`);
-    text = await raw.text();
-  } else if (info.status !== 404) throw new Error(`GitHub antwortet mit Fehler ${info.status}.`);
+async function blob(cfg, sha) {
+  const res = await call(cfg, `/git/blobs/${sha}`, { accept: 'application/vnd.github.raw+json' });
+  if (!res.ok) throw new Error(`GitHub antwortet mit Fehler ${res.status}.`);
+  return res.text();
+}
+function parse(text, path) {
+  try { return JSON.parse(text); } catch { throw new Error(`${path} im Repo ist beschädigt. Es wurde nichts überschrieben.`); }
+}
 
-  let data = await exportAll();
-  if (text.trim()) {
-    let remote;
-    try { remote = check(JSON.parse(text)); } catch { throw new Error(`${PATH} im Repo enthält etwas anderes und wurde nicht überschrieben.`); }
-    data = merge(data, remote);
-    if (cfg !== config) return true;
-    await applyData(data);
+/**
+ * Ein Abgleich: nur fehlende Partien laden, zusammenführen, nur Neues schreiben.
+ * Alles landet in einem einzigen Commit. Liefert false, wenn ein anderes Gerät schneller war.
+ */
+async function round(cfg) {
+  const branch = cfg.branch ?? 'main';
+  const parent = (await json(cfg, `/git/ref/heads/${branch}`)).object.sha;
+  const baseTree = (await json(cfg, `/git/commits/${parent}`)).tree.sha;
+  const listing = await json(cfg, `/git/trees/${baseTree}?recursive=1`);
+  if (listing.truncated) throw new Error('Das Repo ist zu gross zum Abgleichen.');
+  const tree = new Map(listing.tree.filter((e) => e.type === 'blob').map((e) => [e.path, e.sha]));
+
+  const local = await exportAll();
+  const have = new Map(local.games.map((g) => [g.id, g]));
+  const gone = new Set(local.meta.deleted ?? []);
+  const known = [], missing = [];
+  for (const [path, sha] of tree) {
+    const id = idOf(path);
+    if (!id || gone.has(id)) continue;
+    if (have.get(id)?.review) known.push(have.get(id)); else missing.push([path, sha]);
   }
-  const json = JSON.stringify(data);
-  if (json === text) return true;
-  const put = await call(cfg, `/contents/${PATH}`, { method: 'PUT', body: { message: `Stand: ${data.games.length} Partien`, content: toBase64(json), sha } });
-  if (put.status === 409 || put.status === 422) return false;
-  if (!put.ok) throw new Error(put.status === 404 ? 'Der Schlüssel darf in dieses Repo nicht schreiben.' : `GitHub antwortet mit Fehler ${put.status}.`);
+  while (missing.length) {
+    known.push(...await Promise.all(missing.splice(0, 8).map(async ([path, sha]) => {
+      const g = parse(await blob(cfg, sha), path);
+      if (g?.id !== idOf(path) || !Array.isArray(g.moves)) throw new Error(`${path} im Repo ist beschädigt. Es wurde nichts überschrieben.`);
+      return g;
+    })));
+  }
+  const stateText = tree.has(STATE) ? await blob(cfg, tree.get(STATE)) : null;
+  const state = stateText === null ? {} : parse(stateText, STATE);
+  let data = merge(local, { meta: state.meta ?? {}, games: known });
+  if (tree.has(LEGACY)) data = merge(data, check(parse(await blob(cfg, tree.get(LEGACY)), LEGACY)));
+  if (cfg !== config) return true;
+  await applyData(data);
+
+  const entries = changes(data, tree, stateText);
+  if (!entries.length) return true;
+  const added = entries.filter((e) => e.content && idOf(e.path)).length;
+  const message = added ? `${added === 1 ? 'Neue Partie' : `${added} neue Partien`}, Rating ${Math.round(data.meta.profile?.elo ?? 0)}` : 'Stand aktualisiert';
+  const next = await json(cfg, '/git/trees', { method: 'POST', body: { base_tree: baseTree, tree: entries } });
+  const commit = await json(cfg, '/git/commits', { method: 'POST', body: { message, tree: next.sha, parents: [parent] } });
+  const moved = await call(cfg, `/git/refs/heads/${branch}`, { method: 'PATCH', body: { sha: commit.sha, force: false } });
+  if (moved.status === 409 || moved.status === 422) return false;
+  if (!moved.ok) throw new Error(`GitHub antwortet mit Fehler ${moved.status}.`);
   return true;
 }
 
@@ -78,11 +105,16 @@ function sync() {
   return chain;
 }
 
-store.listeners.add(() => {
+let gameWaiting = false;
+function flush() { clearTimeout(timer); timer = null; gameWaiting = false; return sync(); }
+// Partien sofort, Kleinigkeiten wie gelöste Aufgaben gebündelt: sonst gäbe es für jede einen Commit.
+store.listeners.add((kind) => {
   if (!config) return;
+  gameWaiting ||= kind === 'game';
   clearTimeout(timer);
-  timer = setTimeout(sync, 3000); // mehrere Änderungen in einen Commit bündeln
+  timer = setTimeout(flush, gameWaiting ? 1500 : 30000);
 });
+document.addEventListener('visibilitychange', () => { if (document.hidden && timer && config) flush(); });
 addEventListener('online', () => config && sync());
 
 /** Prüft Repo und Schlüssel. Öffentliche Repos nur mit ausdrücklichem allowPublic. */
@@ -92,7 +124,9 @@ export async function connectGithub(repo, token, allowPublic = false) {
   const cfg = { repo: name, token: token.trim() };
   const res = await call(cfg, '');
   if (!res.ok) throw new Error('Repo nicht gefunden, oder der Schlüssel gilt nicht dafür.');
-  if (!(await res.json()).private && !allowPublic && name !== DEFAULT_REPO) throw Object.assign(new Error('Dieses Repo ist öffentlich: Jeder könnte deine Partien und dein Rating sehen.'), { isPublic: true });
+  const info = await res.json();
+  cfg.branch = info.default_branch;
+  if (!info.private && !allowPublic && name !== DEFAULT_REPO) throw Object.assign(new Error('Dieses Repo ist öffentlich: Jeder könnte deine Partien und dein Rating sehen.'), { isPublic: true });
   config = cfg;
   await setMeta('github', cfg);
   await sync();

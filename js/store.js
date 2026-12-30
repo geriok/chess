@@ -24,7 +24,7 @@ async function tx(store, mode, fn) {
 
 /** Wird nach jeder Änderung an speicherwürdigen Daten gerufen (filesync.js, githubsync.js). */
 export const store = { listeners: new Set() };
-const changed = () => { for (const fn of store.listeners) fn(); };
+const changed = (kind) => { for (const fn of store.listeners) fn(kind); };
 const SYNCED = ['profile', 'settings', 'training', 'deleted'];
 
 export const getGame = (id) => tx('games', 'readonly', (s) => s.get(id));
@@ -32,7 +32,8 @@ export const allGames = async () => (await tx('games', 'readonly', (s) => s.getA
 export const getMeta = (key) => tx('meta', 'readonly', (s) => s.get(key));
 export async function putGame(game) {
   await tx('games', 'readwrite', (s) => s.put(game));
-  changed();
+  if (game.review) changed('game');
+  else changed('pending');
 }
 export async function setMeta(key, value) {
   await tx('meta', 'readwrite', (s) => s.put(value, key));
@@ -61,7 +62,7 @@ export async function applyData(incoming) {
 }
 export async function importData(data) {
   await applyData(check(data));
-  changed();
+  changed('game');
 }
 export async function clearAll() {
   await tx('games', 'readwrite', (s) => s.clear());
