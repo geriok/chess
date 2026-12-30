@@ -11,6 +11,7 @@ export const CLASSES = {
   good:       { label: 'Gut', glyph: '·' },
   book:       { label: 'Buchzug', glyph: 'B' },
   forced:     { label: 'Erzwungen', glyph: '→' },
+  decided:    { label: 'Schon entschieden', glyph: '·' }, // nur Anzeige, siehe leftHanging
   inaccuracy: { label: 'Ungenauigkeit', glyph: '?!' },
   miss:       { label: 'Chance verpasst', glyph: '×' },
   mistake:    { label: 'Fehler', glyph: '?' },
@@ -161,6 +162,24 @@ export function classify({ fen, move, lines, isBest, loss, winBefore, winAfter, 
     return 'best';
   }
   return loss < 2 ? 'excellent' : 'good';
+}
+
+/**
+ * In entschiedenen Stellungen kostet ein Geschenk kaum Gewinnchance und hiesse sonst „Exzellent“.
+ * Liefert stattdessen, was gratis stehen blieb: taken = nicht genommen, given = selbst eingestellt.
+ */
+export function leftHanging({ fen, move, cls, winBefore }) {
+  if (!['excellent', 'good'].includes(cls) || relevant(winBefore) || move.san.endsWith('#')) return null;
+  const top = (f) => new Chess(f).moves({ verbose: true }).filter((m) => m.captured && VALUE[m.captured] >= 3)
+    .map((m) => ({ m, gain: exchangeAfter(m) })).sort((a, b) => b.gain - a.gain)[0];
+  const gain = (m) => (m.captured ? VALUE[m.captured] : 0) + (m.promotion ? VALUE[m.promotion] - 1 : 0);
+  const got = gain(move);
+  const free = top(fen), lost = top(move.after);
+  const costs = (m, l = top(m.after)) => l && l.gain - gain(m) >= 3;
+  const taken = free?.gain >= 3 && free.m.to !== move.to && free.gain > got ? free.m : null;
+  // Eingestellt nur, wenn es einen Zug gab, der nichts verliert
+  const given = costs(move, lost) && !new Chess(fen).moves({ verbose: true }).every((m) => costs(m)) ? lost.m : null;
+  return taken || given ? { taken, given } : null;
 }
 
 /** Bietet der Zug mindestens eine Leichtfigur netto zum Schlagen an? */

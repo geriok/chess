@@ -4,7 +4,7 @@
   --accent: #2e6650; --on-accent: #fff;
   --sq-light: #e8ebdd; --sq-dark: #7d9a86; --last: rgba(222, 190, 72, .48);
   --c-brilliant: #0f8f8c; --c-great: #2f6fb5; --c-best: #2e7d4f; --c-excellent: #4c8a5f; --c-good: #6f8175;
-  --c-book: #8a6a45; --c-forced: #77807a; --c-inaccuracy: #a87a00; --c-miss: #c2478a; --c-mistake: #cc5f1a; --c-blunder: #c2322f;
+  --c-book: #8a6a45; --c-forced: #77807a; --c-decided: #77807a; --c-inaccuracy: #a87a00; --c-miss: #c2478a; --c-mistake: #cc5f1a; --c-blunder: #c2322f;
   font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
@@ -125,6 +125,7 @@ button.mv:hover { background: var(--hover); }
 .badge[data-cls="excellent"] { --badge: var(--c-excellent); }
 .badge[data-cls="good"] { --badge: var(--c-good); }
 .badge[data-cls="book"] { --badge: var(--c-book); }
+.badge[data-cls="decided"] { --badge: var(--c-decided); }
 .badge[data-cls="forced"] { --badge: var(--c-forced); }
 .badge[data-cls="inaccuracy"] { --badge: var(--c-inaccuracy); }
 .badge[data-cls="miss"] { --badge: var(--c-miss); }

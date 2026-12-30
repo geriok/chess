@@ -1,6 +1,6 @@
 import { Chess } from '../../vendor/chessjs/chess.js';
 import { Board, evalBar } from '../board.js';
-import { CLASSES, ERRORS, SERIOUS, describe, lessonInput, positions, terminalLine } from '../analysis.js';
+import { CLASSES, ERRORS, SERIOUS, describe, leftHanging, lessonInput, positions, terminalLine } from '../analysis.js';
 import { MOTIFS } from '../motifs.js';
 import { analyseLater, engine, events, progressOf } from '../services.js';
 import { getGame } from '../store.js';
@@ -9,7 +9,7 @@ import { markPly, miniBoard, moveChip, moveTable } from '../moves.js';
 import { evalText, mean, uciToMove } from '../util.js';
 import { play } from '../tactics.js';
 import { winChart } from '../charts.js';
-import { lesson } from '../coach.js';
+import { hangingText, lesson } from '../coach.js';
 import { impactBar, lessonBody } from '../coachview.js';
 
 const PHASES = { opening: 'Eröffnung', middlegame: 'Mittelspiel', endgame: 'Endspiel' };
@@ -153,6 +153,13 @@ class Review {
     if (retry.state === 'wrong') setTimeout(() => { if (this.retry === retry && retry.uci === uci) this.show(); }, 900);
   }
 
+  /** Etikett und Hinweis eines Zugs. „Exzellent“ gilt nicht, wenn dabei eine Figur gratis stehen bleibt. */
+  verdict(i) {
+    const p = this.review.plies[i];
+    const left = leftHanging({ fen: this.pos[i].fen, move: this.pos[i + 1].move, cls: p.cls, winBefore: p.winBefore });
+    return left ? { cls: 'decided', note: hangingText(left, p.color === this.me, p.winBefore) } : { cls: p.cls, note: null };
+  }
+
   show() {
     const { fen, last } = this.view;
     const p = !this.variation && !this.retry && this.ply > 0 ? this.review.plies[this.ply - 1] : null;
@@ -163,7 +170,7 @@ class Review {
     }
     this.board.set({
       fen, lastMove: last, movable: 'both', arrows,
-      mark: p && { square: p.uci.slice(2, 4), cls: p.cls },
+      mark: p && { square: p.uci.slice(2, 4), cls: this.verdict(this.ply - 1).cls },
     });
     this.chart.select(this.variation ? null : this.ply);
     this.drawCoach();
@@ -231,14 +238,15 @@ class Review {
     const p = plies[this.ply - 1];
     const own = p.color === this.me;
     const error = ERRORS.includes(p.cls);
-    const c = CLASSES[p.cls];
+    const { cls, note } = this.verdict(this.ply - 1);
+    const c = CLASSES[cls];
     const l = own && lesson(lessonInput(this.game, this.ply - 1));
     const info = !own && error && describe(this.game, this.ply - 1);
     fill(this.coach,
-      h('div.coach-head', badge(p.cls, c.glyph, c.label), h('strong', own ? 'Du' : 'Bot'), moveChip(this.pos[this.ply].move), h('span', c.label),
+      h('div.coach-head', badge(cls, c.glyph, c.label), h('strong', own ? 'Du' : 'Bot'), moveChip(this.pos[this.ply].move), h('span', c.label),
         p.loss >= 1 && h('span.num.muted', `−${Math.round(p.loss)} %`)),
       own && h('p.shout', l.shout),
-      l?.error ? lessonBody(l) : [h('p', coachText(p, own, this.review)), own && p.loss >= 1 && impactBar(l.impact)],
+      l?.error ? lessonBody(l) : [h('p', note ?? coachText(p, own, this.review)), own && p.loss >= 1 && impactBar(l.impact)],
       info?.best && h('p.better', h('strong', 'Besser'), moveChip(info.best)),
       own && p.habits?.includes('fast') && h('p.small.muted.num', `Gespielt nach nur ${p.time.toLocaleString('de-DE')} s.`),
       error && h('div.actions',

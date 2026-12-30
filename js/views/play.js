@@ -128,7 +128,7 @@ export async function restartPlacement() {
   await setMeta('profile', { ...profile, start: profile.elo, placement: newPlacement(), updated: Date.now() });
 }
 
-const QUIET = ['good', 'excellent', 'best', 'forced', 'book'];
+const QUIET = ['decided', 'good', 'excellent', 'best', 'forced', 'book'];
 const START = { p: 8, n: 2, b: 2, r: 2, q: 1 };
 /** Geschlagene Figuren und Materialvorsprung aus Sicht von color. */
 function captured(chess, color) {
@@ -288,10 +288,11 @@ class Game {
     const loss = isBest ? 0 : Math.max(0, winBefore - winAfter);
     const earlier = this.state.live[i - 2]?.win ?? 50; // deine Chancen vor dem letzten Botzug
     const cls = classify({ fen: move.before, move, lines: before, isBest, loss, winBefore, winAfter, prevLoss: Math.max(0, winBefore - earlier), book });
-    this.state.live[i] = { cls, win: winAfter };
-    this.save();
     const prev = this.chess.history({ verbose: true })[i - 1] ?? null;
     this.lesson = { cls, loss, move, ...lesson({ fen: move.before, move, prev, before, after, cls, missed: winAfter >= earlier - 5, phase: phaseOf(move.before, i), ply: i }) };
+    if (this.lesson.note) this.lesson.cls = 'decided';
+    this.state.live[i] = { cls: this.lesson.cls, win: winAfter };
+    this.save();
     this.tip = null;
     this.drawCoach();
     this.render();
@@ -313,6 +314,7 @@ class Game {
     fill(this.coach,
       h('div.coach-head', badge(l.cls, CLASSES[l.cls].glyph, CLASSES[l.cls].label), h('strong', CLASSES[l.cls].label), moveChip(l.move)),
       h('p.shout', l.shout),
+      l.note && this.state.rated === false && h('p', l.note),
       l.open ? lessonBody(l) : l.loss >= 1 && impactBar(l.impact),
       l.error && !l.open && h('div.actions', h('button.btn', { type: 'button', onclick: explainIt }, 'Erklär mir das')),
       l.error && !l.open && this.state.rated && h('p.small.muted', 'Die Erklärung verrät dir, was droht. Danach zählt die Partie nicht mehr fürs Rating.'));

@@ -5,14 +5,15 @@ import { parseInfo, winPct } from '../js/engine.js';
 import { exchange, isBackRankMate, isFork, phaseOf, pinOrSkewer } from '../js/tactics.js';
 import { accuracy, explain } from '../js/analysis.js';
 import { botTarget, qualityElo, updateRating } from '../js/rating.js';
-import { pickMove, spreadFor } from '../js/bot.js';
+import { pickMove, spreadFor, visibleGifts } from '../js/bot.js';
 import { errorSummary, schedule, trainingItems } from '../js/stats.js';
 import { focusWeights, mainWeakness, tests, weaknessProfile } from '../js/weakness.js';
 import { placementRating } from '../js/placement.js';
 import { OVERVIEW, changes, fileName, idOf, stateFile } from '../js/repofiles.js';
 import { check, merge } from '../js/merge.js';
 import { MOTIFS } from '../js/motifs.js';
-import { lesson } from '../js/coach.js';
+import { hangingText, lesson } from '../js/coach.js';
+import { leftHanging } from '../js/analysis.js';
 import { evalText } from '../js/util.js';
 
 test('UCI-Zeilen werden gelesen, Schranken ignoriert', () => {
@@ -178,4 +179,28 @@ test('Coach: Folgen messen und die richtige Frage hervorheben', () => {
   const good = learn('4k3/8/8/8/8/8/8/R3K3 w - - 0 1', 'Ra8+', { cp: 500, win: 86, pv: ['a1a8'] }, { cp: -500, win: 14, pv: ['e8e7'] }, { cls: 'best' });
   assert.deepEqual([good.error, good.impact.before === good.impact.after], [false, true]);
   assert.equal(evalText({ cp: 2 }, 'b'), '0.0');
+});
+
+test('Der Bot verschenkt selten sichtbar, Opfer und tiefe Fehler bleiben möglich', () => {
+  // Weiss: Dame d1 steht im Angriff des Läufers; Qd8 stellt sie ein, Kf1 ist harmlos
+  const fen = '3rk3/8/8/8/8/8/3Q4/4K3 w - - 0 1';
+  const lines = [{ move: 'd2d8', cp: 900, win: 96 }, { move: 'd2e2', cp: 300, win: 75 }, { move: 'd2d7', cp: -500, win: 14 }, { move: 'e1f1', cp: -500, win: 14 }];
+  const gifts = visibleGifts(fen, lines);
+  assert.equal(gifts[0], 0);
+  assert.ok(gifts[2] >= 9 && gifts[3] >= 9);
+  // Sieht die Engine keinen Verlust, ist es ein Opfer und kein Geschenk
+  assert.equal(visibleGifts(fen, [{ move: 'd2d7', cp: 500, win: 86 }, { move: 'd2d8', cp: 450, win: 84 }])[0], 0);
+  const rate = (spread, g) => { let n = 0; for (let i = 0; i < 8000; i++) n += ['d2d7', 'e1f1'].includes(pickMove(lines, spread, { gifts: g })); return n / 8000; };
+  assert.ok(rate(20, gifts) < rate(20, null) / 3);
+  assert.ok(rate(90, gifts) > 0.2); // Anfänger verschenken weiterhin
+});
+
+test('Gratis stehen gelassene Figuren heissen nicht „Exzellent“', () => {
+  const fen = 'rn1qk2r/p2p1ppp/Bpp1p3/3NP3/8/8/PPP2PPP/R1BQK1NR b KQkq - 0 7';
+  const move = new Chess(fen).move('h6');
+  const left = leftHanging({ fen, move, cls: 'excellent', winBefore: 5 });
+  assert.ok(left.taken);
+  assert.match(hangingText(left, false, 5), /gratis/);
+  assert.equal(leftHanging({ fen, move, cls: 'excellent', winBefore: 50 }), null);
+  assert.equal(leftHanging({ fen, move, cls: 'best', winBefore: 5 }), null);
 });

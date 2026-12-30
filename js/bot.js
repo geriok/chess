@@ -2,6 +2,9 @@
 // Bot greift je nach Stärke mehr oder weniger oft daneben. Darüber übernimmt
 // Stockfishs eigene Stärkebegrenzung (UCI_Elo).
 
+import { Chess } from '../vendor/chessjs/chess.js';
+import { exchangeAfter } from './tactics.js';
+import { VALUE, uciToMove } from './util.js';
 import { focusWeights } from './weakness.js';
 
 export const FULL_ENGINE_ELO = 1600;
@@ -29,20 +32,49 @@ function pawns({ cp = 0, mate }) {
   return Math.max(-15, Math.min(15, cp / 100));
 }
 
+/** Beste Schlagbilanz der Seite am Zug, auf einem einzelnen Feld ausgerechnet. */
+function bestCapture(chess) {
+  let gain = 0;
+  for (const m of chess.moves({ verbose: true })) if (m.captured && VALUE[m.captured] > gain) gain = Math.max(gain, exchangeAfter(m));
+  return gain;
+}
+
+/**
+ * Wie viel Material verschenkt jeder Zug auf einen Blick: Figur eingestellt, Angriff übersehen
+ * oder eine Gratis-Figur stehen gelassen? Tiefere Tricks zählen bewusst nicht dazu.
+ * Echte Opfer sind kein Geschenk: Mehr als die Engine als Verlust sieht, wird nicht angerechnet.
+ */
+export function visibleGifts(fen, lines) {
+  const raw = ({ cp = 0, mate }) => (mate === undefined ? cp / 100 : Math.sign(mate) * 99);
+  const cost = lines.map((l) => raw(lines[0]) - raw(l));
+  if (Math.max(...cost) < 1) return lines.map(() => 0);
+  const balance = lines.map((l) => {
+    const m = new Chess(fen).move(uciToMove(l.move));
+    const got = (m.captured ? VALUE[m.captured] : 0) + (m.promotion ? VALUE[m.promotion] - 1 : 0);
+    return got - bestCapture(new Chess(m.after));
+  });
+  const top = Math.max(...balance);
+  return lines.map((_, i) => (cost[i] < 1 ? 0 : Math.min(top - balance[i], cost[i])));
+}
+
+/** Wie leicht übersieht der Bot ein sichtbares Geschenk? Anfänger oft, ab etwa 1000 kaum noch. */
+const overlook = (gift, spread) => Math.min(1, (spread / 90) ** 2) ** Math.min(2, gift / 3);
+
 /**
  * Wählt einen Zug. Je grösser der Verlust an Gewinnchance, desto unwahrscheinlicher;
  * der flache Auslauf sorgt für gelegentliche echte Patzer wie bei Menschen.
  * @param lines alle Züge, bester zuerst
+ * @param gifts sichtbar verschenktes Material je Zug (visibleGifts); ohne Angabe zählt nur die Bewertung
  * @param focus Zusatzgewichte je Zug aus deinem Schwächenprofil (weakness.js)
  * @param recapture Feld, auf dem gerade geschlagen wurde – Zurückschlagen "sieht" jeder
  */
-export function pickMove(lines, spread, { recapture = null, rng = Math.random, focus = null } = {}) {
+export function pickMove(lines, spread, { recapture = null, rng = Math.random, focus = null, gifts = null } = {}) {
   const best = lines[0];
   const weights = lines.map((l, i) => {
     // Gewinnchance allein ist in entschiedenen Stellungen überall ~100 %. Der Materialanteil
     // sorgt dafür, dass der Bot dann trotzdem vorankommt und matt setzt.
     const loss = Math.max(0, best.win - l.win) + Math.max(0, pawns(best) - pawns(l));
-    const w = (1 + (loss / spread) ** 2) ** -1.3 * (focus?.[i] ?? 1);
+    const w = (1 + (loss / spread) ** 2) ** -1.3 * (focus?.[i] ?? 1) * (gifts ? overlook(gifts[i], spread) : 1);
     return recapture && l.move.slice(2, 4) === recapture ? w * 3 : w;
   });
   let r = rng() * weights.reduce((a, b) => a + b, 0);
@@ -62,5 +94,5 @@ export async function botMove(engine, fen, elo, { recapture, rng, signal, profil
     return focus[top] >= 1.8 && focus[top] > (focus[own] ?? 1) ? lines[top].move : res.best;
   }
   const { lines } = await engine.analyse(fen, { depth: BOT_DEPTH, multipv: 256, signal });
-  return pickMove(lines, spreadFor(elo), { recapture, rng, focus: profile && focusWeights(fen, lines, profile) });
+  return pickMove(lines, spreadFor(elo), { recapture, rng, gifts: visibleGifts(fen, lines), focus: profile && focusWeights(fen, lines, profile) });
 }

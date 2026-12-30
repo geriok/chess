@@ -3,7 +3,7 @@
 import { Chess } from '../vendor/chessjs/chess.js';
 import { PIECE, VALUE, evalText, moveWords, other } from './util.js';
 import { exchange, exchangeAfter, material, passTurn, play } from './tactics.js';
-import { ERRORS, bestIdea, explain } from './analysis.js';
+import { ERRORS, bestIdea, explain, leftHanging } from './analysis.js';
 import { MOTIFS } from './motifs.js';
 
 const LINES = {
@@ -93,6 +93,17 @@ function landing(move) {
   return net < 0 ? `${who} Unterm Strich verlierst du dabei ${points(-net)}.` : `${who} Das geht für dich auf.`;
 }
 
+/** Text zu leftHanging, aus deiner Sicht. */
+export function hangingText({ taken, given }, own, winBefore) {
+  const on = (m) => `${PIECE[m.captured].akkName} auf ${m.to}`;
+  const parts = own
+    ? [taken && `Du hättest ${PIECE[taken.captured].akk} ${on(taken)} gratis nehmen können.`, given && `${PIECE[given.captured].dein} ${PIECE[given.captured].name} auf ${given.to} steht zum Mitnehmen da.`]
+    : [taken && `Der Bot lässt ${PIECE[taken.captured].deinen} ${on(taken)} stehen, obwohl er ${PIECE[taken.captured].ihn} gratis nehmen konnte.`, given && `Er lässt ${PIECE[given.captured].seinen === 'ihren' ? 'seine' : 'seinen'} ${on(given)} zum Mitnehmen stehen.`];
+  const winning = winBefore > 50;
+  const why = `Das ändert nur deshalb kaum etwas, weil ${own ? 'du' : 'er'} schon klar ${winning ? 'auf Gewinn' : 'auf Verlust'} ${own ? 'stehst' : 'steht'}. In einer offenen Partie wäre das meist ein grober Fehler.`;
+  return [...parts.filter(Boolean), why].join(' ');
+}
+
 /** Welche der Fragen führt hier zum richtigen Zug? */
 export function keyQuestion(motif, { fen, move, best, punish }) {
   if (['hungPiece', 'badTrade', 'hungPawn'].includes(motif)) return punish?.to === move.to ? 'landing' : 'reply';
@@ -144,7 +155,12 @@ export function lesson(p) {
     before: winBefore, after: isBest ? winBefore : Math.min(winBefore, winAfter),
     evalBefore: evalText(before[0], 'w'), evalAfter: evalText(after[0], 'b'),
   };
-  if (!ERRORS.includes(cls)) return { shout: shout(cls, null, ply), impact, error: false };
+  if (!ERRORS.includes(cls)) {
+    const left = leftHanging({ fen, move, cls, winBefore });
+    return left
+      ? { shout: winBefore > 50 ? 'Geht sich aus, aber nur, weil du so weit vorne bist!' : 'Rechnerisch egal. Zum Lernen nicht!', note: hangingText(left, true, winBefore), impact, error: false }
+      : { shout: shout(cls, null, ply), impact, error: false };
+  }
   const { motif, text, idea } = explain(p);
   const played = ledger(fen, [move, ...play(move.after, after[0].pv).moves], me);
   const better = ledger(fen, play(fen, before[0].pv).moves, me);
