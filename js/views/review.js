@@ -1,11 +1,12 @@
 import { Chess } from '../../vendor/chessjs/chess.js';
 import { Board, evalBar } from '../board.js';
-import { CLASSES, ERRORS, SERIOUS, positions, terminalLine } from '../analysis.js';
+import { CLASSES, ERRORS, SERIOUS, describe, positions, terminalLine } from '../analysis.js';
 import { MOTIFS } from '../motifs.js';
 import { analyseLater, engine, events, progressOf } from '../services.js';
 import { getGame } from '../store.js';
-import { badge, fill, fmtDate, h, pct, segmented } from '../ui.js';
-import { deSan, evalText, mean, uciToMove } from '../util.js';
+import { badge, fill, fmtWhen, h, pct, segmented } from '../ui.js';
+import { markPly, miniBoard, moveChip, moveTable } from '../moves.js';
+import { evalText, mean, moveWords, uciToMove } from '../util.js';
 import { play } from '../tactics.js';
 import { winChart } from '../charts.js';
 
@@ -52,8 +53,8 @@ class Review {
     this.chart = winChart(this.review.plies, this.me, (ply) => this.go(ply));
     const nav = (label, title, fn) => h('button.btn', { type: 'button', title, 'aria-label': title, onclick: fn }, label);
     this.controls = h('div.controls',
-      nav('⏮', 'Anfang', () => this.go(0)), nav('◀', 'Zurück', () => this.step(-1)),
-      nav('▶', 'Vor', () => this.step(1)), nav('⏭', 'Ende', () => this.go(this.pos.length - 1)),
+      nav('«', 'Anfang', () => this.go(0)), nav('‹', 'Zurück', () => this.step(-1)),
+      nav('›', 'Vor', () => this.step(1)), nav('»', 'Ende', () => this.go(this.pos.length - 1)),
       nav('Nächster Fehler', 'Springt zu deinem nächsten Fehler', () => this.nextError()));
     this.tabs = h('div');
     fill(root, h('section.table.review',
@@ -192,7 +193,7 @@ class Review {
     fill(this.linesEl, this.lines.filter((l) => l.pv.length).map((l) => {
       const { moves } = play(fen, l.pv.slice(0, 6));
       return h('button.line', { type: 'button', onclick: () => this.playLine(l.pv) },
-        h('span.num.ev', evalText(l, turn)), h('span', moves.map((m) => deSan(m.san)).join(' ')));
+        h('span.num.ev', evalText(l, turn)), h('span.line-moves', moves.slice(0, 4).map(moveChip)));
     }));
   }
 
@@ -208,6 +209,7 @@ class Review {
 
   drawCoach() {
     this.linesEl = h('div.lines');
+    const engineLines = h('details.more', { open: this.showLines, ontoggle: (e) => { this.showLines = e.target.open; } }, h('summary', 'Beste Züge ab hier'), this.linesEl);
     const { plies } = this.review;
     if (this.retry) return this.drawRetry();
     if (this.variation) {
@@ -215,66 +217,61 @@ class Review {
       const { moves } = play(v.fen, v.moves);
       return fill(this.coach,
         h('div.coach-head', h('strong', 'Variante')),
-        h('div.var-moves', moves.map((m, i) => h('button.mv', { type: 'button', 'data-current': i + 1 === v.at, onclick: () => { v.at = i + 1; this.show(); } }, deSan(m.san)))),
+        h('div.var-moves', moves.map((m, i) => h('button.mv', { type: 'button', 'data-current': i + 1 === v.at, onclick: () => { v.at = i + 1; this.show(); } }, moveChip(m)))),
         h('div.actions', h('button.btn', { type: 'button', onclick: () => this.go(v.back) }, 'Zurück zur Partie')),
-        this.linesEl);
+        engineLines);
     }
     if (this.ply === 0) {
       return fill(this.coach,
         h('div.coach-head', h('strong', 'Grundstellung')),
-        h('p', 'Geh mit den Pfeiltasten durch die Partie. Du kannst jederzeit eigene Züge auf dem Brett ausprobieren.'), this.linesEl);
+        h('p', 'Blättere mit › durch die Partie oder probier auf dem Brett eigene Züge aus.'), engineLines);
     }
     const p = plies[this.ply - 1];
     const own = p.color === this.me;
     const error = ERRORS.includes(p.cls);
     const c = CLASSES[p.cls];
+    const info = error && describe(this.game, this.ply - 1);
     fill(this.coach,
-      h('div.coach-head', badge(p.cls, c.glyph, c.label), h('strong', deSan(p.san)), h('span', c.label),
-        p.loss >= 1 && h('span.num.muted', `−${Math.round(p.loss)} % Gewinnchance`)),
+      h('div.coach-head', badge(p.cls, c.glyph, c.label), h('strong', own ? 'Du' : 'Bot'), moveChip(this.pos[this.ply].move), h('span', c.label),
+        p.loss >= 1 && h('span.num.muted', `−${Math.round(p.loss)} %`)),
       error && own && h('h3', MOTIFS[p.motif].title),
-      h('p', coachText(p, own, this.review)),
-      error && h('p', h('span.muted', 'Besser: '), p.idea),
-      error && own && h('p.tip', MOTIFS[p.motif].tip),
+      h('p', coachText(p, own, this.review, info?.text)),
+      info?.best && h('p.better', h('strong', 'Besser'), moveChip(info.best), own && h('span.muted', info.idea.replace(moveWords(info.best), '').trim())),
       own && p.habits?.includes('fast') && h('p.small.muted.num', `Gespielt nach nur ${p.time.toLocaleString('de-DE')} s.`),
       error && h('div.actions',
         own && h('button.btn', { type: 'button', onclick: () => this.startRetry() }, 'Selbst versuchen'),
-        h('button.btn', { type: 'button', onclick: () => this.explore(this.ply - 1, this.review.evals[this.ply - 1][0].pv) }, 'Beste Folge zeigen'),
-        own && this.review.evals[this.ply][0].pv.length > 0 && h('button.btn', { type: 'button', onclick: () => this.explore(this.ply - 1, [p.uci, ...this.review.evals[this.ply][0].pv], 2) }, 'Bestrafung zeigen')),
-      this.linesEl);
+        h('button.btn', { type: 'button', onclick: () => this.explore(this.ply - 1, this.review.evals[this.ply - 1][0].pv) }, 'Besseren Zug zeigen'),
+        own && this.review.evals[this.ply][0].pv.length > 0 && h('button.btn', { type: 'button', onclick: () => this.explore(this.ply - 1, [p.uci, ...this.review.evals[this.ply][0].pv], 2) }, 'Was passiert dann?')),
+      engineLines);
   }
 
   drawRetry() {
     const { state, ply } = this.retry;
     const p = this.review.plies[ply];
     const text = {
-      ask: `In der Partie kam ${deSan(p.san)}. Finde auf dem Brett etwas Besseres.`,
+      ask: 'Finde auf dem Brett einen besseren Zug.',
       wrong: 'Noch nicht. Schau, was der Gegner darauf antworten kann.',
       right: 'Richtig, das hält deine Chancen.',
     }[state];
     fill(this.coach,
       h('div.coach-head', h('strong', 'Selbst versuchen')),
       h('p', text),
-      state === 'right' && h('p', p.idea),
+      state === 'right' && h('p', describe(this.game, ply).idea),
       h('div.actions',
         state !== 'right' && h('button.btn', { type: 'button', onclick: () => { const b = this.review.evals[ply][0].pv; this.explore(ply, b); } }, 'Lösung zeigen'),
         h('button.btn', { type: 'button', onclick: () => this.go(ply + 1) }, 'Zurück zur Partie')));
   }
 
   moveList() {
-    fill(this.moves, this.review.plies.map((p, i) => [
-      i % 2 === 0 && h('span.no.num', `${i / 2 + 1}.`),
-      h('button.mv', { type: 'button', 'data-ply': i + 1, onclick: () => this.go(i + 1) }, deSan(p.san),
-        !['good', 'excellent', 'best', 'forced', 'book'].includes(p.cls) && badge(p.cls, CLASSES[p.cls].glyph, CLASSES[p.cls].label)),
-    ]));
+    moveTable(this.moves, this.pos.slice(1).map((x) => x.move), { me: this.me, pick: (ply) => this.go(ply), extra: (i) => {
+      const { cls } = this.review.plies[i];
+      return !['good', 'excellent', 'best', 'forced', 'book'].includes(cls) && badge(cls, CLASSES[cls].glyph, CLASSES[cls].label);
+    } });
     this.markMove();
   }
 
   markMove() {
-    for (const el of this.moves.querySelectorAll('.mv')) {
-      const on = !this.variation && Number(el.dataset.ply) === this.ply;
-      el.toggleAttribute('data-current', on);
-      if (on) this.moves.scrollTop = el.offsetTop - this.moves.offsetTop - this.moves.clientHeight / 2;
-    }
+    if (!this.variation) markPly(this.moves, this.ply);
   }
 
   summary() {
@@ -289,24 +286,26 @@ class Review {
     const row = (label, a, b) => h('tr', h('th', { scope: 'row' }, label), h('td.num', a), h('td.num', b));
     return [
       h('div', h('h2', `${game.score === 1 ? 'Gewonnen' : game.score === 0 ? 'Verloren' : 'Remis'}, ${game.reason}`),
-        h('p.muted', [fmtDate(game.date), review.opening && review.opening.replace(/^\S+ /, '')].filter(Boolean).join(' · '))),
+        h('p.muted', `${fmtWhen(game.date)} · ${game.color === 'w' ? 'Weiss' : 'Schwarz'}`)),
       h('table.compare',
         h('thead', h('tr', h('td'), h('th', { scope: 'col' }, 'Du'), h('th', { scope: 'col' }, 'Bot'))),
         h('tbody',
           h('tr.hero', h('th', { scope: 'row' }, 'Genauigkeit'), h('td.num', pct(me.accuracy)), h('td.num', pct(bot.accuracy))),
-          row('Gespielt wie', me.elo ? `~${Math.round(me.elo / 10) * 10}` : '–', game.bots.length ? `~${Math.round(mean(game.bots) / 10) * 10}` : '–'),
-          Object.entries(PHASES).map(([k, label]) => row(label, pct(me.phases[k]), pct(bot.phases[k]))))),
+          row('Gespielt wie', me.elo ? `~${Math.round(me.elo / 10) * 10}` : '–', game.bots.length ? `~${Math.round(mean(game.bots) / 10) * 10}` : '–'))),
       game.rating && h('p.num', `Rating ${Math.round(game.rating.before)} → ${Math.round(game.rating.after)} (${change >= 0 ? '+' : '−'}${Math.abs(change)})`),
       h('h3', 'Entscheidende Momente'),
-      key.length ? h('div.moments', key.map((p) => h('button.moment', { type: 'button', onclick: () => this.go(p.i + 1) },
-        badge(p.cls, CLASSES[p.cls].glyph, CLASSES[p.cls].label),
-        h('span', h('strong.num', `${Math.floor(p.i / 2) + 1}${p.i % 2 ? '…' : '.'} ${deSan(p.san)}`), ` ${MOTIFS[p.motif].title}`),
-        h('span.num.muted', `−${Math.round(p.loss)} %`))))
+      key.length ? [legend(), h('div.moments', key.map((p) => {
+        const d = describe(game, p.i);
+        return h('button.moment', { type: 'button', onclick: () => this.go(p.i + 1) },
+          miniBoard({ fen: d.fen, orientation: this.me, arrows: errorArrows(d) }),
+          h('span.moment-text',
+            h('strong', MOTIFS[p.motif].title), h('span.small.muted.num', `Zug ${Math.floor(p.i / 2) + 1} · −${Math.round(p.loss)} % Gewinnchance`),
+            h('span.pair', h('span', 'Du'), moveChip(d.move)), d.best && h('span.pair', h('span', 'Besser'), moveChip(d.best))));
+      }))]
         : h('p.muted', 'Keine groben Fehler. Stark gespielt.'),
       focus.length > 0 && [h('h3', 'Nimm das mit'), h('ul.tips', focus.map((m) => h('li', m.tip)))],
-      h('h3', 'Züge nach Qualität'),
-      h('table.compare', h('tbody', Object.entries(CLASSES).filter(([k]) => me.counts[k] || bot.counts[k]).map(([k, c]) =>
-        h('tr', h('th', { scope: 'row' }, badge(k, c.glyph, c.label), ` ${c.label}`), h('td.num', me.counts[k] ?? 0), h('td.num', bot.counts[k] ?? 0))))),
+      h('details.more', h('summary', 'Mehr Zahlen'), h('table.compare', h('tbody', Object.entries(PHASES).map(([k, label]) => row(label, pct(me.phases[k]), pct(bot.phases[k]))), Object.entries(CLASSES).filter(([k]) => me.counts[k] || bot.counts[k]).map(([k, c]) =>
+        h('tr', h('th', { scope: 'row' }, badge(k, c.glyph, c.label), ` ${c.label}`), h('td.num', me.counts[k] ?? 0), h('td.num', bot.counts[k] ?? 0)))))),
       h('div.actions', h('button.btn', { type: 'button', onclick: (e) => copyPgn(game, review, e.currentTarget) }, 'PGN kopieren')),
     ];
   }
@@ -319,8 +318,12 @@ class Review {
   }
 }
 
-function coachText(p, own, review) {
-  if (ERRORS.includes(p.cls)) return own ? p.text : p.cls === 'inaccuracy' ? 'Der Bot spielt ungenau.' : 'Der Bot macht einen Fehler. Das ist deine Chance.';
+export const legend = () => h('p.legend.small', h('span.key.bad', 'dein Zug'), h('span.key.good', 'besser'));
+/** Rot: gespielt, grün: besser. */
+export const errorArrows = (d) => [{ uci: d.move.from + d.move.to, kind: 'bad' }, ...(d.best ? [{ uci: d.best.from + d.best.to, kind: 'good' }] : [])];
+
+function coachText(p, own, review, text) {
+  if (ERRORS.includes(p.cls)) return own ? text : p.cls === 'inaccuracy' ? 'Der Bot spielt ungenau.' : 'Der Bot macht einen Fehler. Das ist deine Chance.';
   return {
     book: review.opening ? `Bekannte Theorie: ${review.opening.replace(/^\S+ /, '')}.` : 'Bekannte Eröffnungstheorie.',
     forced: 'Der einzige legale Zug.',

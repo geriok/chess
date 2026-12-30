@@ -3,10 +3,6 @@ export const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
 /** Stellungsschlüssel ohne Zugzähler. */
 export const posKey = (fen) => fen.split(' ').slice(0, 4).join(' ');
 
-const DE = { K: 'K', Q: 'D', R: 'T', B: 'L', N: 'S' };
-/** Englische Notation → deutsche (Nf3 → Sf3). */
-export const deSan = (san) => san.replace(/[KQRBN]/g, (c) => DE[c]);
-
 export const PIECE = {
   p: { name: 'Bauer', plural: 'Bauern', art: 'der', akk: 'den', dein: 'Dein', deinen: 'deinen', ihn: 'ihn', seinen: 'seinen', angegriffen: 'angegriffenen', akkName: 'Bauern' },
   n: { name: 'Springer', plural: 'Springer', art: 'der', akk: 'den', dein: 'Dein', deinen: 'deinen', ihn: 'ihn', seinen: 'seinen', angegriffen: 'angegriffenen', akkName: 'Springer' },
@@ -15,6 +11,9 @@ export const PIECE = {
   q: { name: 'Dame', plural: 'Damen', art: 'die', akk: 'die', dein: 'Deine', deinen: 'deine', ihn: 'sie', seinen: 'ihren', angegriffen: 'angegriffene', akkName: 'Dame' },
   k: { name: 'König', plural: 'Könige', art: 'der', akk: 'den', dein: 'Dein', deinen: 'deinen', ihn: 'ihn', seinen: 'seinen', angegriffen: 'angegriffenen', akkName: 'König' },
 };
+
+/** Ein Zug in Worten, z. B. „Springer g1 → h3“. */
+export const moveWords = (m) => (/^O-O/.test(m.san) ? `Rochade ${m.san.startsWith('O-O-O') ? '(lang)' : '(kurz)'}` : `${PIECE[m.piece].name} ${m.from} → ${m.to}`);
 
 export const other = (c) => (c === 'w' ? 'b' : 'w');
 export const uciToMove = (uci) => ({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });

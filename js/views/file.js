@@ -13,7 +13,7 @@ export function fileLine(reload) {
   const draw = () => {
     if (github.state === 'connected' && file.state === 'none') return fill(el, h('p.small.muted', 'Speichert automatisch auf GitHub in ', h('strong', github.repo), '.'));
     if (github.state === 'error' && file.state === 'none') return fill(el, h('p.small', `GitHub: ${github.message} `, h('a', { href: '#/fortschritt' }, 'Einstellungen')));
-    if (!supported) return fill(el, h('p.small.muted', 'Dieser Browser kann nicht selbst in eine Datei speichern, das können Chrome und Edge am Computer. Unter „Fortschritt“ kannst du stattdessen GitHub verbinden.'));
+    if (!supported) return fill(el, h('p.small.muted', 'Nur in diesem Browser gespeichert. ', h('a', { href: '#/fortschritt' }, 'GitHub verbinden')));
     if (file.state === 'connected') return fill(el, h('p.small.muted', 'Speichert automatisch in ', h('strong', file.name), '.'));
     if (file.state === 'locked') return fill(el, h('p.small', 'Der Browser braucht wieder deine Erlaubnis für ', h('strong', file.name), '.'), h('div.actions', button('Datei verbinden', unlock), button('Trennen', disconnect)));
     fill(el,

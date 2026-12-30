@@ -10,8 +10,9 @@ import { MOTIFS } from '../motifs.js';
 import { PLACEMENT_GAMES, inPlacement, newPlacement, placementGames, placementOpponent } from '../placement.js';
 import { fileLine } from './file.js';
 import { mainWeakness, weaknessProfile } from '../weakness.js';
+import { markPly, moveChip, moveTable } from '../moves.js';
 import { h, fill, segmented, sound } from '../ui.js';
-import { VALUE, deSan, moveToUci, other, posKey, uciToMove } from '../util.js';
+import { VALUE, moveToUci, other, posKey, uciToMove } from '../util.js';
 
 const LEVELS = [
   ['Keine Ahnung', 800], ['Ich kenne gerade die Regeln', 400], ['Ich spiele ab und zu', 800],
@@ -75,7 +76,7 @@ function placementSetup(root, profile, games, begin, refresh) {
   if (pending) { update(); analyseLater(pending.id); for (const t of types) events.addEventListener(t, on); }
   fill(root, h('section.narrow',
     h('h1', `Testspiel ${Math.min(n, PLACEMENT_GAMES)} von ${PLACEMENT_GAMES}`),
-    h('p', 'Spiel ganz normal und so gut du kannst. Der Bot hält seine Stärke während der Partie und stellt sich erst zum nächsten Testspiel neu ein.'),
+    h('p', 'Spiel ganz normal und so gut du kannst.'),
     played.length > 0 && h('ol.steps', played.map((g) => h('li', h('a', { href: `#/partie/${g.id}` }, g.score === 1 ? 'Sieg' : g.score === 0 ? 'Niederlage' : 'Remis'), h('span.num.muted', ` gegen ${g.opponent}, danach geschätzt ${Math.round(g.rating?.after ?? profile.elo)}`)))),
     pending ? status : h('button.btn.primary.big', { type: 'button', onclick: () => begin({
       id: `g${Date.now()}`, date: Date.now(), challenge: 'normal', rated: true,
@@ -93,7 +94,7 @@ function setup(root, profile, settings, weakness, begin) {
   const hint = h('p.muted');
   const showHint = () => {
     const c = CHALLENGE[opts.challenge];
-    hint.textContent = `Startet bei etwa ${Math.round(profile.elo + c.margin)}, ${c.hint}. Spielst du besser als sonst, zieht der Bot mit.`;
+    hint.textContent = `Startet bei etwa ${Math.round(profile.elo + c.margin)}, ${c.hint}.`;
   };
   showHint();
   fill(root, h('section.narrow',
@@ -101,7 +102,7 @@ function setup(root, profile, settings, weakness, begin) {
     h('p.lead', 'Dein geschätztes Rating: ', h('strong.num', Math.round(profile.elo)), h('span.muted.num', ` ± ${Math.round(profile.sd)}`)),
     h('div.field', h('span.label', 'Farbe'), segmented([['w', 'Weiss'], ['random', 'Zufall'], ['b', 'Schwarz']], opts.color, (v) => { opts.color = v; }, 'Farbe')),
     h('div.field', h('span.label', 'Gegner'), segmented(Object.entries(CHALLENGE).map(([k, c]) => [k, c.label]), opts.challenge, (v) => { opts.challenge = v; showHint(); }, 'Gegner'), hint,
-      h('p.muted', target ? ['Er kennt deine Partien und prüft dich vor allem hier: ', h('strong', MOTIFS[target].title), '.'] : 'Sobald sich bei dir ein Fehlermuster zeigt, zielt er auch darauf.')),
+      h('p.muted', target ? ['Zielt auf deine Schwäche: ', h('strong', MOTIFS[target].title)] : null)),
     h('div.field', h('span.label', 'Bedenkzeit'), segmented(Object.entries(CLOCKS).map(([k, c]) => [k, c[0]]), opts.clock, (v) => { opts.clock = v; }, 'Bedenkzeit')),
     h('button.btn.primary.big', { type: 'button', onclick: async () => {
       await setMeta('settings', { ...settings, ...opts });
@@ -149,11 +150,21 @@ class Game {
     this.board = new Board({ orientation: state.color, premove: true, onMove: (u) => this.playerMove(u) });
     this.top = h('div.player');
     this.bottom = h('div.player');
-    this.moves = h('div.moves', { tabindex: 0, 'aria-label': 'Züge' });
+    this.moves = h('div.moves', { 'aria-label': 'Züge' });
+    this.seen = null; // Anzahl Halbzüge beim Zurückblättern, null = aktuelle Stellung
+    this.lastMove = h('div.played', { role: 'status' });
+    const nav = (text, label, fn) => h('button.btn', { type: 'button', 'aria-label': label, title: label, onclick: fn }, text);
+    this.nav = { back: [nav('«', 'Zum Anfang', () => this.look(0)), nav('‹', 'Zug zurück', () => this.step(-1))], forward: [nav('›', 'Zug vor', () => this.step(1)), nav('»', 'Zur aktuellen Stellung', () => this.look(null))] };
+    this.key = (e) => {
+      if (e.target.closest('input, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'ArrowLeft') this.step(-1); else if (e.key === 'ArrowRight') this.step(1); else return;
+      e.preventDefault();
+    };
+    document.addEventListener('keydown', this.key);
     this.side = h('div.panel-body');
     this.hintArrow = null;
     fill(root, h('section.table',
-      h('div.board-col', this.top, this.board.el, this.bottom),
+      h('div.board-col', this.top, this.board.el, this.bottom, h('div.controls.play-nav', this.nav.back, this.lastMove, this.nav.forward)),
       h('aside.panel', this.side)));
     this.panel();
     if (!state.moves.length) engine().newGame();
@@ -164,6 +175,16 @@ class Game {
   }
 
   get myTurn() { return this.chess.turn() === this.state.color; }
+
+  /** Zurückblättern, ohne die Partie zu verändern. */
+  look(ply) {
+    const n = this.state.moves.length;
+    this.seen = ply === null || ply >= n ? null : Math.max(0, ply);
+    if (this.seen !== null) this.board.ground.cancelPremove();
+    this.render();
+  }
+  step(d) { this.look((this.seen ?? this.state.moves.length) + d); }
+
   save() { return setMeta('current', this.state); }
 
   next() {
@@ -179,7 +200,7 @@ class Game {
     this.thinking = new AbortController();
     this.before = engine().analyse(this.chess.fen(), { depth: 14, multipv: 1, signal: this.thinking.signal, partial: true });
     this.before.catch(() => {});
-    this.board.playPremove();
+    if (this.seen === null) this.board.playPremove();
   }
 
   clockLeft(color) {
@@ -203,7 +224,7 @@ class Game {
   }
 
   playerMove(uci) {
-    if (this.over || !this.myTurn) return;
+    if (this.over || !this.myTurn || this.seen !== null) return;
     this.thinking?.abort();
     this.push(uci);
     this.next();
@@ -262,6 +283,7 @@ class Game {
   async finish(score, reason) {
     if (this.over) return;
     this.over = true;
+    this.seen = null;
     this.thinking?.abort();
     const { losses, ...record } = this.state;
     await setMeta('current', null);
@@ -284,6 +306,7 @@ class Game {
     this.state.rated = false;
     const res = await engine().analyse(this.chess.fen(), { depth: 14, signal: this.life.signal }).catch(() => null);
     if (!res || !this.myTurn) return;
+    this.seen = null;
     this.hintArrow = { uci: res.best, brush: 'blue' };
     this.save();
     this.render();
@@ -293,6 +316,7 @@ class Game {
   takeback() {
     if (this.state.placement || !this.myTurn || this.state.moves.length < 2) return;
     this.thinking?.abort();
+    this.seen = null;
     for (let i = 0; i < 2; i++) { this.chess.undo(); this.state.moves.pop(); this.state.times.pop(); delete this.state.losses[this.state.moves.length]; }
     this.state.bots.pop();
     this.state.rated = false;
@@ -325,15 +349,23 @@ class Game {
   }
 
   render() {
+    const moves = this.chess.history({ verbose: true });
+    const live = this.seen === null;
+    const n = live ? moves.length : this.seen;
     this.board.set({
-      fen: this.chess.fen(), lastMove: this.state.moves.at(-1),
-      movable: this.over ? null : this.state.color,
-      arrows: this.hintArrow ? [this.hintArrow] : [],
+      fen: live ? this.chess.fen() : moves[n].before, lastMove: this.state.moves[n - 1],
+      movable: this.over || !live ? null : this.state.color,
+      arrows: live && this.hintArrow ? [this.hintArrow] : [],
     });
+    this.board.el.classList.toggle('past', !live);
     this.strips();
-    const san = this.chess.history();
-    fill(this.moves, san.map((m, i) => [i % 2 === 0 && h('span.no.num', `${i / 2 + 1}.`), h('span.mv', { 'data-current': i === san.length - 1 }, deSan(m))]));
-    this.moves.scrollTop = this.moves.scrollHeight;
+    const m = moves[n - 1];
+    fill(this.lastMove, m ? [h('strong', m.color === this.state.color ? 'Du' : 'Bot'), moveChip(m)] : h('span.muted', 'Anfang'));
+    for (const b of this.nav.back) b.disabled = n === 0;
+    for (const b of this.nav.forward) b.disabled = live;
+    this.nav.forward[1].classList.toggle('primary', !live);
+    moveTable(this.moves, moves, { me: this.state.color, pick: (ply) => this.look(ply) });
+    markPly(this.moves, n);
   }
 
   async panel() {
@@ -350,7 +382,7 @@ class Game {
             h('button.btn', { type: 'button', onclick: () => this.hint() }, 'Tipp')],
           h('button.btn', { type: 'button', onclick: (e) => this.offerDraw(e.currentTarget) }, 'Remis anbieten'),
           h('button.btn', { type: 'button', onclick: confirmResign }, 'Aufgeben')),
-        h('p.small.muted', this.state.placement ? 'Testspiel für dein Rating.' : this.state.rated ? 'Gewertet. Tipps und Zurücknehmen machen die Partie ungewertet.' : 'Ungewertet, zählt aber für deine Fehleranalyse.'));
+        h('p.small.muted', this.state.placement ? 'Testspiel für dein Rating.' : this.state.rated ? 'Mit Tipp oder Zurücknehmen zählt die Partie nicht fürs Rating.' : 'Zählt nicht fürs Rating.'));
       return;
     }
     const { score, reason } = this.result;
@@ -372,13 +404,14 @@ class Game {
           : h('div', h('progress', { max: 1, value: p, 'aria-label': 'Analyse' }), h('p.small.muted.num', `Analyse läuft, ${Math.round(p * 100)} %`)),
       h('button.btn.big', { type: 'button', onclick: this.restart }, this.state.placement && !placed ? 'Nächstes Testspiel' : 'Neue Partie'),
       this.moves);
-    this.moves.scrollTop = this.moves.scrollHeight;
+    markPly(this.moves, this.seen ?? this.state.moves.length);
   }
 
   destroy() {
     this.life.abort();
     this.thinking?.abort();
     clearInterval(this.timer);
+    document.removeEventListener('keydown', this.key);
     events.removeEventListener('engine-error', this.onEngineError);
     if (this.onProgress) for (const t of ['progress', 'reviewed', 'failed']) events.removeEventListener(t, this.onProgress);
     this.board.destroy();

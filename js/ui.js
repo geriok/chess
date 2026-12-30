@@ -41,7 +41,14 @@ export function segmented(options, value, onChange, label) {
 }
 
 export const badge = (cls, glyph, title) => h('span.badge', { 'data-cls': cls, title }, glyph);
-export const fmtDate = (t) => new Date(t).toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric' });
+/** Datum und Uhrzeit, z. B. „Heute, 11:44“ oder „30. Dez., 11:44“. */
+export function fmtWhen(t) {
+  const d = new Date(t), now = new Date();
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 86_400_000);
+  const day = days === 0 ? 'Heute' : days === 1 ? 'Gestern' : d.toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+  return `${day}, ${d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`;
+}
+export const outcome = (g) => (g.score === 1 ? 'Sieg' : g.score === 0 ? 'Niederlage' : 'Remis');
 export const pct = (x) => (x === null || x === undefined ? '–' : `${Math.round(x)} %`);
 
 let audio;

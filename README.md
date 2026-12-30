@@ -16,10 +16,10 @@ Die App ist rein statisch und läuft auch auf GitHub Pages (Settings → Pages �
 
 ## Was drin ist
 
-- **Spielen:** Farbe, Vorsprung des Bots (knapp, fordernd, hart) und Bedenkzeit wählen. Mit Vorauszügen, Tipps, Zurücknehmen und Remisangebot. Eine angefangene Partie übersteht das Neuladen.
+- **Spielen:** Farbe, Vorsprung des Bots (knapp, fordernd, hart) und Bedenkzeit wählen. Mit Zurückblättern, Vorauszügen, Tipps, Zurücknehmen und Remisangebot. Eine angefangene Partie übersteht das Neuladen.
 - **Analyse:** Genauigkeit, Einordnung jedes Zugs, Grund des Fehlers in Worten, beste Folge, Bestrafung, „Selbst versuchen“ und freies Ausprobieren mit Live-Bewertung.
 - **Training:** Deine eigenen Fehlerstellungen als Aufgaben, mit wachsenden Abständen wiederholt.
-- **Fortschritt:** Rating-Verlauf, häufigste Fehler nach Kosten sortiert, Gewohnheiten, Partiephasen, Eröffnungen. Hier findest du auch deine Speicherdatei.
+- **Fortschritt:** Rating-Verlauf, häufigste Fehler mit Bild, Datum und besserem Zug, Gewohnheiten, Partiephasen, Eröffnungen. Hier findest du auch deine Speicherdatei.
 
 ## Einstufung
 

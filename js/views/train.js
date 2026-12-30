@@ -1,10 +1,11 @@
 import { Board } from '../board.js';
-import { CLASSES, positions } from '../analysis.js';
+import { CLASSES, describe } from '../analysis.js';
 import { HABITS, MOTIFS } from '../motifs.js';
 import { schedule, trainingItems } from '../stats.js';
 import { allGames, getMeta, setMeta } from '../store.js';
-import { badge, fill, fmtDate, h } from '../ui.js';
-import { deSan } from '../util.js';
+import { badge, fill, fmtWhen, h } from '../ui.js';
+import { moveChip } from '../moves.js';
+import { moveWords } from '../util.js';
 import { play } from '../tactics.js';
 import { isGoodMove } from './review.js';
 
@@ -34,13 +35,13 @@ export async function trainView(root, [motif]) {
     if (!item) return done();
     board?.destroy();
     const { ply: p } = item, { game } = p;
-    const fen = positions(game.moves.slice(0, p.ply)).at(-1).fen;
+    const { fen, idea, move } = describe(game, p.ply);
     const last = game.moves[p.ply - 1];
     const lines = game.review.evals[p.ply];
     let failed = false, finished = false;
     const text = h('p');
     const extra = h('div.panel-body');
-    const reset = () => board.set({ fen, lastMove: last, movable: game.color });
+    const reset = () => board.set({ fen, lastMove: last, movable: game.color, arrows: [{ uci: p.uci, brush: 'red' }] });
     const record = async (ok) => {
       const state = (await getMeta('training')) ?? {};
       state[item.id] = schedule(state[item.id], ok);
@@ -49,7 +50,7 @@ export async function trainView(root, [motif]) {
     const finish = (message) => {
       finished = true;
       text.textContent = message;
-      fill(extra, h('p', p.idea), h('p.tip', MOTIFS[p.motif].tip),
+      fill(extra, h('p', idea), h('p.tip', MOTIFS[p.motif].tip),
         h('div.actions', h('button.btn.primary', { type: 'button', onclick: next }, 'Weiter'), h('a.btn', { href: `#/partie/${game.id}/${p.ply}` }, 'In der Partie ansehen')));
     };
     const solve = () => {
@@ -71,24 +72,24 @@ export async function trainView(root, [motif]) {
       if (ok) {
         if (!failed) record(true);
         const best = lines[0].pv[0] === uci;
-        finish(best ? 'Richtig, das ist der beste Zug.' : `${deSan(moves[0].san)} ist gut. Am stärksten war dieser Zug:`);
+        finish(best ? 'Richtig, das ist der beste Zug.' : `${moveWords(moves[0])} ist gut. Am stärksten war dieser Zug:`);
       } else {
         if (!failed) record(false);
         failed = true;
-        text.textContent = `${deSan(moves[0].san)} reicht nicht. Versuch es noch einmal.`;
+        text.textContent = `${moveWords(moves[0])} reicht nicht. Versuch es noch einmal.`;
         setTimeout(() => { if (!finished && !life.signal.aborted) reset(); busy = false; }, 800);
         return;
       }
       busy = false;
     } });
-    text.textContent = 'Finde einen besseren Zug.';
+    text.textContent = 'Finde einen besseren Zug als den roten Pfeil.';
     fill(extra, h('div.actions', h('button.btn', { type: 'button', onclick: solve }, 'Lösung zeigen'), all));
     fill(root, h('section.table',
       h('div.board-col', board.el),
       h('aside.panel', h('div.panel-body',
         h('h2', title),
-        h('p.muted.num', `Noch ${queue.length + 1} ${queue.length ? 'Stellungen' : 'Stellung'}`),
-        h('div.coach-head.quiz', badge(p.cls, CLASSES[p.cls].glyph, CLASSES[p.cls].label), h('span', `${game.color === 'w' ? 'Weiss' : 'Schwarz'} am Zug. Am ${fmtDate(game.date)} kam hier ${deSan(p.san)}.`)),
+        h('p.muted.num', `${fmtWhen(game.date)} · Zug ${Math.floor(p.ply / 2) + 1} · noch ${queue.length + 1}`),
+        h('div.coach-head.quiz', badge(p.cls, CLASSES[p.cls].glyph, CLASSES[p.cls].label), h('span', 'Dein Fehler: '), moveChip(move)),
         text, extra))));
     reset();
   };

@@ -1,5 +1,5 @@
 import { Chess } from '../vendor/chessjs/chess.js';
-import { VALUE, PIECE, deSan, posKey, uciToMove, mean, other } from './util.js';
+import { VALUE, PIECE, moveWords, posKey, uciToMove, mean, other } from './util.js';
 import { play, passTurn, exchange, exchangeAfter, material, isFork, pinOrSkewer, isBackRankMate, phaseOf } from './tactics.js';
 import { qualityElo } from './rating.js';
 
@@ -96,9 +96,7 @@ export function review(game, evals, openings = {}) {
 
   for (const [i, p] of plies.entries()) {
     if (!ERRORS.includes(p.cls)) continue;
-    // Stand vor dem letzten Gegnerzug: Wurde ein Geschenk nicht angenommen oder selbst etwas verdorben?
-    const earlier = i > 0 ? 100 - plies[i - 1].winBefore : 50;
-    Object.assign(p, explain({ fen: pos[i].fen, move: pos[i + 1].move, prev: pos[i].move, before: evals[i], after: evals[i + 1], missed: p.winAfter >= earlier - 5, phase: p.phase, ply: i }));
+    Object.assign(p, explainPly(plies, evals, pos, i));
     const habits = [];
     if (SERIOUS.includes(p.cls)) {
       if (p.time !== null && p.time < 4) habits.push('fast');
@@ -123,6 +121,20 @@ export function review(game, evals, openings = {}) {
     };
   };
   return { plies, evals, opening, w: side('w'), b: side('b') };
+}
+
+function explainPly(plies, evals, pos, i) {
+  // Stand vor dem letzten Gegnerzug: Wurde ein Geschenk nicht angenommen oder selbst etwas verdorben?
+  const earlier = i > 0 ? 100 - plies[i - 1].winBefore : 50;
+  return explain({ fen: pos[i].fen, move: pos[i + 1].move, prev: pos[i].move, before: evals[i], after: evals[i + 1], missed: plies[i].winAfter >= earlier - 5, phase: plies[i].phase, ply: i });
+}
+
+/** Alles zum Anzeigen eines Fehlers. Texte werden frisch gebildet, damit alte Partien dieselbe Sprache sprechen. */
+export function describe(game, i) {
+  const { plies, evals } = game.review;
+  const pos = positions(game.moves.slice(0, i + 1));
+  const { text, idea } = explainPly(plies, evals, pos, i);
+  return { text, idea, fen: pos[i].fen, move: pos[i + 1].move, best: play(pos[i].fen, evals[i][0].pv.slice(0, 1)).moves[0] ?? null };
 }
 
 function classify({ fen, move, lines, isBest, loss, winBefore, winAfter, prevLoss, book }) {
@@ -175,51 +187,51 @@ export function explain({ fen, move, prev, before, after, missed, phase, ply }) 
   const allowed = () => {
     if (reply.mate > 0 && !(best.mate < 0)) {
       const back = isBackRankMate(replyPlay.chess);
-      return result('allowedMate', `Danach setzt der Gegner in ${reply.mate} ${reply.mate === 1 ? 'Zug' : 'Zügen'} matt, beginnend mit ${deSan(punish.san)}.${back ? ' Dein König hat auf der Grundreihe kein Fluchtfeld.' : ''}`);
+      return result('allowedMate', `Danach setzt der Gegner in ${reply.mate} ${reply.mate === 1 ? 'Zug' : 'Zügen'} matt, beginnend mit ${moveWords(punish)}.${back ? ' Dein König hat auf der Grundreihe kein Fluchtfeld.' : ''}`);
     }
     if (!punish) return null;
     const gain = punish.captured ? exchangeAfter(punish) : 0;
     if (gain >= 1) {
       const p = PIECE[punish.captured];
       if (punish.to === move.to && move.captured && VALUE[move.captured] - gain < 0) {
-        return result('badTrade', `Du schlägst ${PIECE[move.captured].akk} ${PIECE[move.captured].akkName}, aber nach ${deSan(punish.san)} verlierst du mehr, als du gewonnen hast.`);
+        return result('badTrade', `Du schlägst ${PIECE[move.captured].akk} ${PIECE[move.captured].akkName}, aber nach ${moveWords(punish)} verlierst du mehr, als du gewonnen hast.`);
       }
       if (gain >= 2 || VALUE[punish.captured] >= 3) {
-        if (punish.to === move.to && !move.captured) return result('hungPiece', `${p.dein} ${p.name} steht auf ${move.to} ungenügend gedeckt. Der Gegner gewinnt ${p.ihn} mit ${deSan(punish.san)}.`);
+        if (punish.to === move.to && !move.captured) return result('hungPiece', `${p.dein} ${p.name} steht auf ${move.to} ungenügend gedeckt. Der Gegner gewinnt ${p.ihn} mit ${moveWords(punish)}.`);
         const passed = passTurn(fen);
         const wasHanging = passed && exchange(passed, punish.to) >= 1;
         if (wasHanging) {
-          const by = prev && new Chess(passed).attackers(punish.to, other(me)).includes(prev.to) ? ` nach ${deSan(prev.san)}` : '';
-          return result('ignoredThreat', `${p.dein} ${at(punish.captured, punish.to)} war${by} bereits angegriffen. ${deSan(move.san)} reagiert nicht darauf, und der Gegner spielt ${deSan(punish.san)}.`);
+          const by = prev && new Chess(passed).attackers(punish.to, other(me)).includes(prev.to) ? ` nach ${moveWords(prev)}` : '';
+          return result('ignoredThreat', `${p.dein} ${at(punish.captured, punish.to)} war${by} bereits angegriffen. Der Gegner nimmt ${p.ihn} mit ${moveWords(punish)}.`);
         }
-        return result('lostDefender', `Durch ${deSan(move.san)} verliert ${p.dein.toLowerCase()} ${at(punish.captured, punish.to)} ${p.seinen} Schutz. Der Gegner nutzt das mit ${deSan(punish.san)}.`);
+        return result('lostDefender', `Durch ${moveWords(move)} verliert ${p.dein.toLowerCase()} ${at(punish.captured, punish.to)} ${p.seinen} Schutz. Der Gegner nutzt das mit ${moveWords(punish)}.`);
       }
       if (material(replyPlay.chess.fen(), me) < material(fen, me)) {
-        return result('hungPawn', `Der Bauer auf ${punish.to} geht nach ${deSan(punish.san)} verloren.`);
+        return result('hungPawn', `Der Bauer auf ${punish.to} geht nach ${moveWords(punish)} verloren.`);
       }
     }
     const fork = isFork(punish);
-    if (fork) return result('allowedFork', `${deSan(punish.san)} greift gleichzeitig ${list(fork)} an.`);
+    if (fork) return result('allowedFork', `${moveWords(punish)} greift gleichzeitig ${list(fork)} an.`);
     const pin = pinOrSkewer(punish);
     if (pin) return result('allowedPin', pin.kind === 'pin'
-      ? `${deSan(punish.san)} fesselt ${PIECE[pin.front.type].deinen} ${atAkk(pin.front.type, pin.front.square)}: Dahinter steht ${PIECE[pin.back.type].art} ${PIECE[pin.back.type].name}.`
-      : `${deSan(punish.san)} ist ein Spiess: Zieht ${PIECE[pin.front.type].art} ${PIECE[pin.front.type].name} weg, fällt ${PIECE[pin.back.type].art} ${at(pin.back.type, pin.back.square)}.`);
-    if (-swingOf(fen, replyPlay.moves, me) >= 1) return result('deepTactic', `Der Gegner gewinnt mit der Folge ${sanLine(replyPlay.moves.slice(0, 5))} Material.`);
+      ? `${moveWords(punish)} fesselt ${PIECE[pin.front.type].deinen} ${atAkk(pin.front.type, pin.front.square)}: Dahinter steht ${PIECE[pin.back.type].art} ${PIECE[pin.back.type].name}.`
+      : `${moveWords(punish)} ist ein Spiess: Zieht ${PIECE[pin.front.type].art} ${PIECE[pin.front.type].name} weg, fällt ${PIECE[pin.back.type].art} ${at(pin.back.type, pin.back.square)}.`);
+    if (-swingOf(fen, replyPlay.moves, me) >= 1) return result('deepTactic', `Der Gegner gewinnt Material: ${sanLine(replyPlay.moves.slice(0, 3))}.`);
     return null;
   };
 
   const chances = () => {
-    if (best.mate > 0 && !(reply.mate <= 0)) return result('missedMate', `Du hattest Matt in ${best.mate}, beginnend mit ${deSan(bestMove.san)}.`);
+    if (best.mate > 0 && !(reply.mate <= 0)) return result('missedMate', `Du hattest Matt in ${best.mate}, beginnend mit ${moveWords(bestMove)}.`);
     if (!bestMove) return null;
     if (bestMove.captured && exchangeAfter(bestMove) >= 2) {
       const p = PIECE[bestMove.captured];
-      return result('missedCapture', `${p.art === 'die' ? 'Die gegnerische' : 'Der gegnerische'} ${at(bestMove.captured, bestMove.to)} war mit Gewinn zu schlagen: ${deSan(bestMove.san)}.`);
+      return result('missedCapture', `${p.art === 'die' ? 'Die gegnerische' : 'Der gegnerische'} ${at(bestMove.captured, bestMove.to)} war mit Gewinn zu schlagen: ${moveWords(bestMove)}.`);
     }
     const fork = isFork(bestMove);
-    if (fork) return result('missedFork', `${deSan(bestMove.san)} hätte gleichzeitig ${list(fork)} angegriffen.`);
+    if (fork) return result('missedFork', `${moveWords(bestMove)} hätte gleichzeitig ${list(fork)} angegriffen.`);
     const pin = pinOrSkewer(bestMove);
-    if (pin) return result('missedPin', `${deSan(bestMove.san)} hätte ${PIECE[pin.front.type].akk} ${atAkk(pin.front.type, pin.front.square)} ${pin.kind === 'pin' ? 'gefesselt' : 'aufgespiesst'}.`);
-    if (swingOf(fen, bestPlay.moves, me) >= 1) return result('missedTactic', `Die Folge ${sanLine(bestPlay.moves.slice(0, 5))} hätte Material gewonnen.`);
+    if (pin) return result('missedPin', `${moveWords(bestMove)} hätte ${PIECE[pin.front.type].akk} ${atAkk(pin.front.type, pin.front.square)} ${pin.kind === 'pin' ? 'gefesselt' : 'aufgespiesst'}.`);
+    if (swingOf(fen, bestPlay.moves, me) >= 1) return result('missedTactic', `So hättest du Material gewonnen: ${sanLine(bestPlay.moves.slice(0, 3))}.`);
     return null;
   };
 
@@ -234,26 +246,26 @@ export function explain({ fen, move, prev, before, after, missed, phase, ply }) 
     const king = new Chess(fen).findPiece({ type: 'k', color: me })[0];
     const near = Math.abs(king.charCodeAt(0) - move.from.charCodeAt(0)) <= 1 && 'abcfgh'.includes(move.from[0]);
     if (move.piece === 'p' && near && !'de'.includes(king[0]) && king[1] === (me === 'w' ? '1' : '8')) {
-      return result('kingSafety', `Der Bauernzug ${deSan(move.san)} lockert den Schutz vor deinem König.`);
+      return result('kingSafety', `Der Bauernzug ${moveWords(move)} lockert den Schutz vor deinem König.`);
     }
   }
   if (phase === 'opening' && ply < 24) {
     const home = me === 'w' ? '1' : '8';
     const develops = bestMove && 'nb'.includes(bestMove.piece) && bestMove.from[1] === home;
     if (develops && !('nb'.includes(move.piece) && move.from[1] === home)) {
-      return result('development', `${deSan(move.san)} kostet Zeit. ${deSan(bestMove.san)} bringt eine neue Figur ins Spiel.`);
+      return result('development', `${moveWords(move)} kostet Zeit. ${moveWords(bestMove)} bringt eine neue Figur ins Spiel.`);
     }
   }
-  if (phase === 'endgame') return result('endgame', `Im Endspiel zählt jedes Tempo. ${bestMove ? `${deSan(bestMove.san)} war genauer.` : ''}`);
-  return result('positional', `Kein direkter taktischer Grund erkennbar, aber deine Stellung wird schlechter.${punish ? ` Die stärkste Antwort ist ${deSan(punish.san)}.` : ''}`);
+  if (phase === 'endgame') return result('endgame', `Im Endspiel zählt jedes Tempo. ${bestMove ? `${moveWords(bestMove)} war genauer.` : ''}`);
+  return result('positional', `Deine Stellung wird dadurch schlechter.${punish ? ` Am stärksten antwortet der Gegner mit ${moveWords(punish)}.` : ''}`);
 }
 
-export const sanLine = (moves) => moves.map((m) => deSan(m.san)).join(' ');
+export const sanLine = (moves) => moves.map(moveWords).join(', ');
 
 /** Kurze Begründung, warum der beste Zug gut ist. */
 function bestIdea(fen, move, line, { moves }) {
   if (!move) return '';
-  const san = deSan(move.san);
+  const san = moveWords(move);
   if (line.mate > 0) return line.mate === 1 ? `${san} setzt sofort matt.` : `${san} führt zu Matt in ${line.mate}.`;
   const parts = [];
   if (move.captured) parts.push(exchangeAfter(move) >= 1 ? `gewinnt Material auf ${move.to}` : `tauscht auf ${move.to} ab`);
@@ -272,7 +284,7 @@ function bestIdea(fen, move, line, { moves }) {
     }
   }
   if (!parts.length) {
-    if (swingOf(fen, moves, move.color) >= 1) return `${san} leitet eine Folge ein, die Material gewinnt: ${sanLine(moves.slice(0, 5))}.`;
+    if (swingOf(fen, moves, move.color) >= 1) return `${san} gewinnt ein paar Züge später Material.`;
     if ('nb'.includes(move.piece) && move.from[1] === (move.color === 'w' ? '1' : '8')) parts.push('entwickelt eine Figur');
     else if (move.piece === 'p' && 'de'.includes(move.to[0]) && '45'.includes(move.to[1])) parts.push('kämpft um das Zentrum');
     else if (move.piece === 'p' && /^[a-h][67]$/.test(move.to) && move.color === 'w' || move.piece === 'p' && /^[a-h][23]$/.test(move.to) && move.color === 'b') parts.push('bringt den Bauern näher zur Umwandlung');
