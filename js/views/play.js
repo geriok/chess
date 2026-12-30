@@ -7,46 +7,84 @@ import { relevant, terminalLine } from '../analysis.js';
 import { analyseLater, engine, events, openings, progressOf } from '../services.js';
 import { allGames, getMeta, setMeta, putGame, getGame } from '../store.js';
 import { MOTIFS } from '../motifs.js';
+import { PLACEMENT_GAMES, inPlacement, newPlacement, placementGames, placementOpponent } from '../placement.js';
+import { fileLine } from './file.js';
 import { mainWeakness, weaknessProfile } from '../weakness.js';
 import { h, fill, segmented, sound } from '../ui.js';
 import { VALUE, deSan, moveToUci, other, posKey, uciToMove } from '../util.js';
 
 const LEVELS = [
-  ['Ich kenne gerade die Regeln', 400], ['Ich spiele ab und zu', 800],
+  ['Keine Ahnung', 800], ['Ich kenne gerade die Regeln', 400], ['Ich spiele ab und zu', 800],
   ['Ich spiele regelmässig', 1200], ['Ich spiele im Verein', 1700],
 ];
 const CLOCKS = { none: ['Ohne Uhr', null], rapid10: ['10 min', [600, 0]], rapid15: ['15 | 10', [900, 10]], blitz: ['5 | 3', [300, 3]] };
 
 export async function playView(root) {
   const [profile, current, settings] = await Promise.all([getMeta('profile'), getMeta('current'), getMeta('settings')]);
-  let game = null;
+  let game = null, stopWaiting = null;
   let weakness = weaknessProfile(await allGames());
   const start = async () => {
+    stopWaiting?.();
+    stopWaiting = null;
     weakness = weaknessProfile(await allGames());
     game?.destroy();
     game = null;
     const p = await getMeta('profile');
     if (!p) return onboarding(root, start);
+    if (inPlacement(p)) {
+      stopWaiting = placementSetup(root, p, await allGames(), (state) => { game = new Game(root, state, p, settings ?? {}, null, start); }, start);
+      return;
+    }
     setup(root, p, (await getMeta('settings')) ?? {}, weakness, (state) => { game = new Game(root, state, p, settings ?? {}, weakness, start); });
   };
-  if (profile && current) game = new Game(root, current, profile, settings ?? {}, weakness, start);
+  if (profile && current) game = new Game(root, current, profile, settings ?? {}, current.placement ? null : weakness, start);
   else await start();
-  return () => game?.destroy();
+  return () => { stopWaiting?.(); game?.destroy(); };
 }
 
 function onboarding(root, done) {
   const save = async (elo) => {
-    await setMeta('profile', { elo, sd: START_SD, start: elo });
+    await setMeta('profile', { elo, sd: START_SD, start: elo, placement: newPlacement(), updated: Date.now() });
     done();
   };
   const input = h('input', { type: 'number', min: 100, max: 3000, step: 1, inputmode: 'numeric', placeholder: 'z. B. 1050', id: 'elo', required: true });
   fill(root, h('section.narrow',
     h('h1', 'Wie gut spielst du?'),
-    h('p.muted', 'Nur ein Startwert. Der Bot misst ab dem ersten Zug mit und korrigiert die Einschätzung selbst.'),
+    h('p.muted', `Nur der Startpunkt fürs erste Testspiel. Dein Rating ermitteln wir danach in ${PLACEMENT_GAMES} Partien.`),
     h('div.choices', LEVELS.map(([text, elo]) => h('button.choice', { type: 'button', onclick: () => save(elo) }, h('span', text), h('span.num.muted', `ca. ${elo}`)))),
     h('form.inline', { onsubmit: (e) => { e.preventDefault(); save(Number(input.value)); } },
       h('label', { for: 'elo' }, 'Oder dein Rating von chess.com'), input, h('button.btn', 'Übernehmen')),
+    fileLine(done),
   ));
+}
+
+/** Startseite während der Einstufung. Liefert eine Aufräumfunktion. */
+function placementSetup(root, profile, games, begin, refresh) {
+  const played = placementGames(games, profile);
+  const pending = games.find((g) => g.placement === profile.placement.id && !g.review);
+  const n = played.length + 1;
+  const status = h('p.muted.num');
+  const update = () => { status.textContent = `Das letzte Testspiel wird noch ausgewertet, ${Math.round((progressOf(pending.id) ?? 0) * 100)} %`; };
+  const on = (e) => {
+    if (e.detail?.id !== pending.id) return;
+    if (e.type === 'progress') update();
+    else if (e.type === 'reviewed') refresh();
+    else status.textContent = 'Die Auswertung ist fehlgeschlagen. Lade die Seite neu, dann läuft sie noch einmal.';
+  };
+  const types = ['progress', 'reviewed', 'failed'];
+  if (pending) { update(); analyseLater(pending.id); for (const t of types) events.addEventListener(t, on); }
+  fill(root, h('section.narrow',
+    h('h1', `Testspiel ${Math.min(n, PLACEMENT_GAMES)} von ${PLACEMENT_GAMES}`),
+    h('p', 'Spiel ganz normal und so gut du kannst. Der Bot hält seine Stärke während der Partie und stellt sich erst zum nächsten Testspiel neu ein.'),
+    played.length > 0 && h('ol.steps', played.map((g) => h('li', h('a', { href: `#/partie/${g.id}` }, g.score === 1 ? 'Sieg' : g.score === 0 ? 'Niederlage' : 'Remis'), h('span.num.muted', ` gegen ${g.opponent}, danach geschätzt ${Math.round(g.rating?.after ?? profile.elo)}`)))),
+    pending ? status : h('button.btn.primary.big', { type: 'button', onclick: () => begin({
+      id: `g${Date.now()}`, date: Date.now(), challenge: 'normal', rated: true,
+      placement: profile.placement.id, opponent: placementOpponent(profile.elo),
+      color: n % 2 ? 'w' : 'b', moves: [], times: [], bots: [], losses: {}, clock: null,
+    }) }, 'Testspiel starten'),
+    h('p.small.muted', 'Ohne Uhr, Tipps und Zurücknehmen, damit die Messung stimmt.'),
+    fileLine(refresh)));
+  return () => { for (const t of types) events.removeEventListener(t, on); };
 }
 
 function setup(root, profile, settings, weakness, begin) {
@@ -63,7 +101,7 @@ function setup(root, profile, settings, weakness, begin) {
     h('p.lead', 'Dein geschätztes Rating: ', h('strong.num', Math.round(profile.elo)), h('span.muted.num', ` ± ${Math.round(profile.sd)}`)),
     h('div.field', h('span.label', 'Farbe'), segmented([['w', 'Weiss'], ['random', 'Zufall'], ['b', 'Schwarz']], opts.color, (v) => { opts.color = v; }, 'Farbe')),
     h('div.field', h('span.label', 'Gegner'), segmented(Object.entries(CHALLENGE).map(([k, c]) => [k, c.label]), opts.challenge, (v) => { opts.challenge = v; showHint(); }, 'Gegner'), hint,
-      h('p.muted', target ? ['Er kennt deine Partien und prüft dich vor allem hier: ', h('strong', MOTIFS[target].title), '.'] : 'Nach deiner ersten analysierten Partie zielt er auch auf deine Schwächen.')),
+      h('p.muted', target ? ['Er kennt deine Partien und prüft dich vor allem hier: ', h('strong', MOTIFS[target].title), '.'] : 'Sobald sich bei dir ein Fehlermuster zeigt, zielt er auch darauf.')),
     h('div.field', h('span.label', 'Bedenkzeit'), segmented(Object.entries(CLOCKS).map(([k, c]) => [k, c[0]]), opts.clock, (v) => { opts.clock = v; }, 'Bedenkzeit')),
     h('button.btn.primary.big', { type: 'button', onclick: async () => {
       await setMeta('settings', { ...settings, ...opts });
@@ -75,7 +113,15 @@ function setup(root, profile, settings, weakness, begin) {
         clock: tc && { inc: tc[1], w: tc[0], b: tc[0] },
       });
     } }, 'Partie starten'),
+    !profile.placement && h('button.link', { type: 'button', onclick: async () => { await restartPlacement(); location.reload(); } }, `Rating mit ${PLACEMENT_GAMES} Testspielen genau bestimmen`),
+    fileLine(() => location.reload()),
   ));
+}
+
+/** Beginnt eine neue Einstufung ab dem heutigen Rating. */
+export async function restartPlacement() {
+  const profile = await getMeta('profile');
+  await setMeta('profile', { ...profile, start: profile.elo, placement: newPlacement(), updated: Date.now() });
 }
 
 const START = { p: 8, n: 2, b: 2, r: 2, q: 1 };
@@ -181,7 +227,7 @@ class Game {
         }
       }
       if (signal.aborted || this.state.moves.length !== ply) return;
-      const elo = botTarget(this.profile, { losses: Object.values(this.state.losses), playerWin, challenge: this.state.challenge, previous: this.state.bots.at(-1) ?? null });
+      const elo = this.state.opponent ?? botTarget(this.profile, { losses: Object.values(this.state.losses), playerWin, challenge: this.state.challenge, previous: this.state.bots.at(-1) ?? null });
       this.playerWin = playerWin;
       this.botElo = elo;
       this.strips();
@@ -234,6 +280,7 @@ class Game {
   }
 
   async hint() {
+    if (this.state.placement) return;
     this.state.rated = false;
     const res = await engine().analyse(this.chess.fen(), { depth: 14, signal: this.life.signal }).catch(() => null);
     if (!res || !this.myTurn) return;
@@ -244,7 +291,7 @@ class Game {
   }
 
   takeback() {
-    if (!this.myTurn || this.state.moves.length < 2) return;
+    if (this.state.placement || !this.myTurn || this.state.moves.length < 2) return;
     this.thinking?.abort();
     for (let i = 0; i < 2; i++) { this.chess.undo(); this.state.moves.pop(); this.state.times.pop(); delete this.state.losses[this.state.moves.length]; }
     this.state.bots.pop();
@@ -272,7 +319,7 @@ class Game {
       el.dataset.key = key;
       fill(el, h('span.name', name), h('span.num.muted', rating), captured(this.chess, color), m && h('span.clock.num', { 'data-active': !this.over && this.chess.turn() === color, 'data-low': left < 30 }, m));
     };
-    const bot = this.botElo ?? this.state.bots.at(-1) ?? botTarget(this.profile, { losses: [], challenge: this.state.challenge });
+    const bot = this.state.opponent ?? this.botElo ?? this.state.bots.at(-1) ?? botTarget(this.profile, { losses: [], challenge: this.state.challenge });
     row(this.top, other(me), 'Bot', `spielt auf ${bot}`);
     row(this.bottom, me, 'Du', `${Math.round(this.profile.elo)}`);
   }
@@ -299,24 +346,31 @@ class Game {
       };
       fill(this.side, this.moves,
         h('div.actions',
-          h('button.btn', { type: 'button', onclick: () => this.takeback() }, 'Zurücknehmen'),
-          h('button.btn', { type: 'button', onclick: () => this.hint() }, 'Tipp'),
+          !this.state.placement && [h('button.btn', { type: 'button', onclick: () => this.takeback() }, 'Zurücknehmen'),
+            h('button.btn', { type: 'button', onclick: () => this.hint() }, 'Tipp')],
           h('button.btn', { type: 'button', onclick: (e) => this.offerDraw(e.currentTarget) }, 'Remis anbieten'),
           h('button.btn', { type: 'button', onclick: confirmResign }, 'Aufgeben')),
-        h('p.small.muted', this.state.rated ? 'Gewertet. Tipps und Zurücknehmen machen die Partie ungewertet.' : 'Ungewertet, zählt aber für deine Fehleranalyse.'));
+        h('p.small.muted', this.state.placement ? 'Testspiel für dein Rating.' : this.state.rated ? 'Gewertet. Tipps und Zurücknehmen machen die Partie ungewertet.' : 'Ungewertet, zählt aber für deine Fehleranalyse.'));
       return;
     }
     const { score, reason } = this.result;
     const saved = this.tooShort ? null : await getGame(this.state.id);
     const p = progressOf(this.state.id) ?? 0;
+    const profile = saved?.placement && await getMeta('profile');
+    if (profile) { this.profile = profile; this.strips(); }
+    const placed = profile?.placement?.id === saved?.placement && profile?.placement?.done;
     const change = saved?.rating && Math.round(saved.rating.after) - Math.round(saved.rating.before);
     fill(this.side,
       h('div.result', h('h2', score === 1 ? 'Gewonnen' : score === 0 ? 'Verloren' : 'Remis'), h('p.muted', reason)),
-      saved?.review && h('p.lead.num', saved.rating ? [`Rating ${Math.round(saved.rating.after)} `, h('span.muted', `(${change > 0 ? '+' : change < 0 ? '−' : '±'}${Math.abs(change)})`)] : 'Ungewertete Partie'),
+      placed ? h('div.panel-body', h('p.lead.num', 'Dein Rating: ', h('strong', Math.round(profile.elo)), h('span.muted', ` ± ${Math.round(profile.sd)}`)),
+        h('p', 'Einstufung fertig. Ab jetzt spielt der Bot etwas stärker als du und zielt auf deine Schwächen.'),
+        h('div.actions', h('a.btn', { href: '#/fortschritt' }, 'Deine Fehler ansehen'), h('a.btn', { href: '#/training' }, 'Trainieren')))
+      : saved?.placement && saved.review ? h('p.lead.num', `Bisher geschätzt: ${Math.round(saved.rating?.after ?? profile.elo)}`)
+      : saved?.review && h('p.lead.num', saved.rating ? [`Rating ${Math.round(saved.rating.after)} `, h('span.muted', `(${change > 0 ? '+' : change < 0 ? '−' : '±'}${Math.abs(change)})`)] : 'Ungewertete Partie'),
       this.tooShort ? h('p.muted', 'Zu kurz für eine Analyse, die Partie wird nicht gespeichert.')
         : saved?.review ? h('a.btn.primary.big', { href: `#/partie/${this.state.id}` }, 'Analyse ansehen')
           : h('div', h('progress', { max: 1, value: p, 'aria-label': 'Analyse' }), h('p.small.muted.num', `Analyse läuft, ${Math.round(p * 100)} %`)),
-      h('button.btn.big', { type: 'button', onclick: this.restart }, 'Neue Partie'),
+      h('button.btn.big', { type: 'button', onclick: this.restart }, this.state.placement && !placed ? 'Nächstes Testspiel' : 'Neue Partie'),
       this.moves);
     this.moves.scrollTop = this.moves.scrollHeight;
   }

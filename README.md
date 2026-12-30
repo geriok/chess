@@ -19,7 +19,17 @@ Die App ist rein statisch und läuft auch auf GitHub Pages (Settings → Pages �
 - **Spielen:** Farbe, Vorsprung des Bots (knapp, fordernd, hart) und Bedenkzeit wählen. Mit Vorauszügen, Tipps, Zurücknehmen und Remisangebot. Eine angefangene Partie übersteht das Neuladen.
 - **Analyse:** Genauigkeit, Einordnung jedes Zugs, Grund des Fehlers in Worten, beste Folge, Bestrafung, „Selbst versuchen“ und freies Ausprobieren mit Live-Bewertung.
 - **Training:** Deine eigenen Fehlerstellungen als Aufgaben, mit wachsenden Abständen wiederholt.
-- **Fortschritt:** Rating-Verlauf, häufigste Fehler nach Kosten sortiert, Gewohnheiten, Partiephasen, Eröffnungen. Hier liegt auch die Sicherung deiner Daten.
+- **Fortschritt:** Rating-Verlauf, häufigste Fehler nach Kosten sortiert, Gewohnheiten, Partiephasen, Eröffnungen. Hier findest du auch deine Speicherdatei.
+
+## Einstufung
+
+Am Anfang stehen fünf Testspiele. Der Bot hält dabei seine Stärke während der Partie konstant und stellt sich erst zum nächsten Spiel neu ein. Dein Rating wird aus allen fünf Ergebnissen und der Qualität deiner Züge gemeinsam berechnet (`js/placement.js`). Danach beginnt das Training. Unter „Fortschritt“ kannst du dich jederzeit neu einstufen.
+
+## Speichern
+
+In Chrome und Edge am Computer legst du eine Datei an, und die App speichert nach jeder Partie automatisch hinein. Liegt sie in einem Cloud-Ordner, kannst du sie auf mehreren Computern nutzen: Beide Stände werden zusammengeführt. In anderen Browsern und am Handy lädst du unter „Fortschritt“ eine Kopie herunter und auf dem anderen Gerät wieder hoch.
+
+Der Browser hält daneben einen Arbeitsstand, damit eine angefangene Partie das Neuladen übersteht.
 
 ## Wie sich der Bot anpasst
 
@@ -39,6 +49,7 @@ Das Rating ist eine Schätzung auf der Skala von Stockfishs UCI_Elo und nicht mi
 npm test                     # Tests
 node tools/calibrate.js 6    # Bot-Stärken neu messen (Minuten)
 node tools/simulate.js 60    # künstliche Spieler gegen den adaptiven Bot (Sekunden)
+EINSTUFUNG=1 node tools/simulate.js   # wie genau sind die 5 Testspiele?
 ```
 
 Kein Build-Schritt. Die Bibliotheken liegen in `vendor/`.

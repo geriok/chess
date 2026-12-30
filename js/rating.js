@@ -4,10 +4,12 @@ import { clamp } from './util.js';
 export const START_SD = 350;
 const MIN_SD = 65;
 const DRIFT = 25;          // Unsicherheit, die pro Partie dazukommt – du veränderst dich ja
-const MOVE_SD = 1300;      // Streuung der Elo-Schätzung aus einem einzelnen Zug
+export const MOVE_SD = 1300;      // Streuung der Elo-Schätzung aus einem einzelnen Zug
 
 // [mittlerer Verlust an Gewinnchance je Zug, Elo] – gemessen mit tools/calibrate.js, geglättet.
-export const LOSS_TABLE = [[1.1, 2300], [1.5, 2095], [2.9, 1800], [3.4, 1600], [5, 1330], [6.4, 1080], [10.75, 730], [15.7, 380], [19, 110]];
+// Aufschlag von 20 %: So viel mehr findet die gründlichere Partieanalyse (tools/simulate.js).
+export const LOSS_TABLE = [[1.1, 2300], [1.5, 2095], [2.9, 1800], [3.4, 1600], [5, 1330], [6.4, 1080], [10.75, 730], [15.7, 380], [19, 110]]
+  .map(([loss, elo]) => [loss * 1.2, elo]);
 
 export function qualityElo(avgLoss) {
   const t = LOSS_TABLE;

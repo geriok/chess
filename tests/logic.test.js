@@ -8,6 +8,8 @@ import { botTarget, qualityElo, updateRating } from '../js/rating.js';
 import { pickMove, spreadFor } from '../js/bot.js';
 import { errorSummary, schedule, trainingItems } from '../js/stats.js';
 import { focusWeights, mainWeakness, tests, weaknessProfile } from '../js/weakness.js';
+import { placementRating } from '../js/placement.js';
+import { check, merge } from '../js/merge.js';
 import { MOTIFS } from '../js/motifs.js';
 
 test('UCI-Zeilen werden gelesen, Schranken ignoriert', () => {
@@ -110,4 +112,31 @@ test('Der Bot zielt auf deine Schwächen und lässt gelöste Fallen fallen', () 
   assert.ok(focusWeights(fork, [{ move: 'e1e2', win: 80 }, { move: 'd5c7', win: 79 }], weak)[1] > 1);
   assert.equal(focusWeights(fork, [{ move: 'e1e2', win: 80 }, { move: 'd5c7', win: 60 }], weak)[1], 1);
   assert.ok(tests(new Chess(fork).move('Nc7+')).includes('allowedFork'));
+});
+
+test('Einstufung findet das Rating trotz falschem Startwert', () => {
+  const g = (score, oppElo, avgLoss) => ({ score, oppElo, avgLoss, relevantMoves: 25 });
+  const strong = [g(1, 800, 3.4), g(1, 1200, 3.4), g(0.5, 1600, 3.4), g(0, 1750, 3.4), g(1, 1500, 3.4)];
+  const weak = [g(0, 800, 14), g(0, 550, 14), g(1, 380, 14), g(0, 500, 14), g(0.5, 400, 14)];
+  const a = placementRating(800, strong), b = placementRating(800, weak);
+  assert.ok(a.elo > 1400 && a.elo < 1750, a.elo);
+  assert.ok(b.elo > 350 && b.elo < 650, b.elo);
+  assert.ok(a.sd < 160 && b.sd < 160);
+  assert.ok(Math.abs(placementRating(800, [...strong].reverse()).elo - a.elo) < 1e-6);
+  assert.ok(placementRating(800, strong.slice(0, 1)).sd > a.sd);
+});
+
+test('Zusammenführen verliert keine Partien und holt gelöschte nicht zurück', () => {
+  const A = { meta: { profile: { elo: 900, updated: 1 }, training: { x: { box: 1, at: 1 } }, deleted: ['weg'] }, games: [{ id: 'a', date: 1 }] };
+  const B = { meta: { profile: { elo: 1000, updated: 2 }, training: { x: { box: 2, at: 2 }, y: { box: 1, at: 1 } } }, games: [{ id: 'a', date: 1, review: {} }, { id: 'b', date: 0 }, { id: 'weg', date: 3 }] };
+  const m = merge(A, B);
+  assert.deepEqual(m.games.map((g) => g.id), ['b', 'a']);
+  assert.ok(m.games[1].review);
+  assert.equal(m.meta.profile.elo, 1000);
+  assert.deepEqual([m.meta.training.x.box, m.meta.training.y.box], [2, 1]);
+  assert.deepEqual(merge(m, m), m);
+  const fresh = { meta: { profile: { elo: 800, updated: 9 } }, games: [] };
+  assert.equal(merge(fresh, B).meta.profile.elo, 1000);
+  assert.equal(merge(B, fresh).meta.profile.elo, 1000);
+  assert.throws(() => check({ foo: 1 }));
 });

@@ -72,7 +72,7 @@ export function trainingItems(games, progress = {}, motif = null, now = Date.now
 }
 
 export function schedule(state = { box: 0 }, solved, now = Date.now()) {
-  if (!solved) return { box: 0, due: now + DAY / 2 };
+  if (!solved) return { box: 0, due: now + DAY / 2, at: now };
   const box = Math.min(state.box + 1, INTERVALS.length);
-  return { box, due: now + INTERVALS[box - 1] * DAY };
+  return { box, due: now + INTERVALS[box - 1] * DAY, at: now };
 }

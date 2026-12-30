@@ -1,9 +1,13 @@
 import { ratingChart } from '../charts.js';
 import { HABITS, MOTIFS } from '../motifs.js';
 import { errorSummary, openingSummary, phaseSummary } from '../stats.js';
-import { allGames, clearAll, exportAll, getMeta, importAll, setMeta } from '../store.js';
+import { allGames, clearAll, exportAll, getMeta, importData, setMeta } from '../store.js';
 import { fill, fmtDate, h, pct, segmented } from '../ui.js';
 import { deSan, mean } from '../util.js';
+import { PLACEMENT_GAMES, inPlacement } from '../placement.js';
+import { disconnect } from '../filesync.js';
+import { fileLine } from './file.js';
+import { restartPlacement } from './play.js';
 
 const PHASES = { opening: 'Eröffnung', middlegame: 'Mittelspiel', endgame: 'Endspiel' };
 
@@ -14,7 +18,7 @@ export async function progressView(root) {
   if (!reviewed.length) {
     fill(root, h('section.narrow', h('h1', 'Fortschritt'),
       h('p.muted', 'Nach deiner ersten analysierten Partie siehst du hier dein Rating, deine häufigsten Fehler und woran du arbeiten solltest.'),
-      h('a.btn.primary', { href: '#/' }, 'Partie starten')), dataSection(settings, reload));
+      h('a.btn.primary', { href: '#/' }, 'Partie starten')), dataSection(settings, profile, reload));
     return;
   }
   const rated = reviewed.filter((g) => g.rating);
@@ -30,7 +34,7 @@ export async function progressView(root) {
   fill(root, h('section.wide',
     h('h1', 'Fortschritt'),
     h('div.tiles',
-      tile('Rating', Math.round(profile.elo), `± ${Math.round(profile.sd)}`),
+      tile('Rating', Math.round(profile.elo), inPlacement(profile) ? 'vorläufig, Einstufung läuft' : `± ${Math.round(profile.sd)}`),
       tile('Genauigkeit', pct(acc(recent)), older.length ? `davor ${pct(acc(older))}` : `letzte ${recent.length === 1 ? 'Partie' : `${recent.length} Partien`}`),
       tile('Bilanz', tally.join(' / '), 'Siege / Remis / Niederlagen')),
     rated.length > 1 && h('div', h('h2', 'Rating'), ratingChart(rated, rated[0].rating.before)),
@@ -50,7 +54,7 @@ export async function progressView(root) {
     h('div.scroll', h('table.data',
       h('thead', h('tr', ['Eröffnung', 'Farbe', 'Partien', 'Punkte', 'Genauigkeit'].map((t, i) => h('th', { scope: 'col', class: i > 1 ? 'num' : undefined }, t)))),
       h('tbody', openingSummary(games).slice(0, 10).map((o) => h('tr', h('td', o.name), h('td', o.color === 'w' ? 'Weiss' : 'Schwarz'), h('td.num', o.games), h('td.num', `${Math.round((o.score / o.games) * 100)} %`), h('td.num', pct(o.accuracy))))))),
-  ), dataSection(settings, reload));
+  ), dataSection(settings, profile, reload));
 }
 
 function errorRow(m, info, open) {
@@ -68,11 +72,11 @@ function errorRow(m, info, open) {
       h('a.btn.primary', { href: `#/training/${m.key}` }, 'Das üben')));
 }
 
-function dataSection(settings, reload) {
+function dataSection(settings, profile, reload) {
   const status = h('p.small.muted', { role: 'status' });
   const file = h('input', { type: 'file', accept: 'application/json', hidden: true, onchange: async () => {
-    try { await importAll(JSON.parse(await file.files[0].text())); reload(); }
-    catch (e) { status.textContent = `Import fehlgeschlagen: ${e instanceof SyntaxError ? 'Die Datei ist keine gültige Sicherung.' : e.message}`; }
+    try { await importData(JSON.parse(await file.files[0].text())); reload(); }
+    catch (e) { status.textContent = `Import fehlgeschlagen: ${e instanceof SyntaxError ? 'Die Datei ist keine gültige Speicherdatei.' : e.message}`; }
   } });
   const save = async () => {
     const url = URL.createObjectURL(new Blob([JSON.stringify(await exportAll())], { type: 'application/json' }));
@@ -81,17 +85,19 @@ function dataSection(settings, reload) {
   };
   const reset = async (e) => {
     const b = e.currentTarget;
-    if (b.dataset.sure) { await clearAll(); return reload(); }
+    if (b.dataset.sure) { await disconnect(); await clearAll(); return reload(); }
     b.dataset.sure = '1'; b.textContent = 'Wirklich alles löschen?';
     setTimeout(() => { delete b.dataset.sure; b.textContent = 'Alles löschen'; }, 4000);
   };
   return h('section.wide.data-section',
-    h('h2', 'Daten und Ton'),
-    h('p.muted', 'Alles liegt nur in diesem Browser. Sichere es ab und zu, besonders vor dem Löschen von Browserdaten.'),
+    h('h2', 'Speichern und Ton'),
+    h('p.muted', 'Rating, Partien, Fehler und Training. Beim Laden kommt der Inhalt der Datei zu deinem Stand dazu, es geht nichts verloren.'),
+    fileLine(reload),
     h('div.actions',
-      h('button.btn', { type: 'button', onclick: save }, 'Sicherung speichern'),
-      h('button.btn', { type: 'button', onclick: () => file.click() }, 'Sicherung laden (ersetzt alles)'),
-      h('button.btn', { type: 'button', onclick: reset }, 'Alles löschen')),
+      h('button.btn', { type: 'button', onclick: save }, 'Kopie herunterladen'),
+      h('button.btn', { type: 'button', onclick: () => file.click() }, 'Kopie laden'),
+      h('button.btn', { type: 'button', onclick: reset }, 'Alles löschen'),
+      profile && !inPlacement(profile) && h('button.btn', { type: 'button', onclick: async () => { await restartPlacement(); location.hash = '#/'; } }, `Neu einstufen (${PLACEMENT_GAMES} Testspiele)`)),
     file, status,
     h('div.field', h('span.label', 'Zugton'), segmented([['on', 'An'], ['off', 'Aus']], settings?.sound === false ? 'off' : 'on', async (v) => setMeta('settings', { ...(await getMeta('settings')), sound: v === 'on' }), 'Zugton')));
 }

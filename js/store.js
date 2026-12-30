@@ -1,4 +1,6 @@
-// Alle Daten bleiben im Browser (IndexedDB).
+// Arbeitsspeicher im Browser (IndexedDB). Dauerhaft liegt alles in deiner Datei, siehe filesync.js.
+import { check, merge } from './merge.js';
+
 let dbPromise;
 function db() {
   return dbPromise ??= new Promise((resolve, reject) => {
@@ -20,24 +22,45 @@ async function tx(store, mode, fn) {
   });
 }
 
+/** onChange wird nach jeder Änderung an speicherwürdigen Daten gerufen (siehe filesync.js). */
+export const store = { onChange: null };
+const SYNCED = ['profile', 'settings', 'training', 'deleted'];
+
 export const getGame = (id) => tx('games', 'readonly', (s) => s.get(id));
-export const putGame = (game) => tx('games', 'readwrite', (s) => s.put(game));
-export const deleteGame = (id) => tx('games', 'readwrite', (s) => s.delete(id));
 export const allGames = async () => (await tx('games', 'readonly', (s) => s.getAll())).sort((a, b) => a.date - b.date);
 export const getMeta = (key) => tx('meta', 'readonly', (s) => s.get(key));
-export const setMeta = (key, value) => tx('meta', 'readwrite', (s) => s.put(value, key));
+export async function putGame(game) {
+  await tx('games', 'readwrite', (s) => s.put(game));
+  store.onChange?.();
+}
+export async function setMeta(key, value) {
+  await tx('meta', 'readwrite', (s) => s.put(value, key));
+  if (SYNCED.includes(key)) store.onChange?.();
+}
+export async function deleteGame(id) {
+  await tx('games', 'readwrite', (s) => s.delete(id));
+  // Merken, damit die Partie nicht aus der Datei zurückkommt
+  await setMeta('deleted', [...((await getMeta('deleted')) ?? []), id]);
+}
 
-const META = ['profile', 'settings', 'training', 'current'];
 export async function exportAll() {
   const meta = {};
-  for (const k of META) meta[k] = await getMeta(k);
-  return { format: 'chess-backup', version: 1, meta, games: await allGames() };
+  for (const k of SYNCED) meta[k] = await getMeta(k);
+  return merge({ meta, games: await allGames() }, { games: [] });
 }
-export async function importAll(data) {
-  if (data?.format !== 'chess-backup' || !Array.isArray(data.games)) throw new Error('Das ist keine Sicherung dieser App.');
-  await clearAll();
-  for (const g of data.games) await putGame(g);
-  for (const k of META) if (data.meta?.[k] !== undefined) await setMeta(k, data.meta[k]);
+
+/** Übernimmt zusammengeführte Daten, ohne erneut ein Speichern auszulösen. */
+export async function applyData(incoming) {
+  // Noch einmal mit dem aktuellen Stand mischen: Seit dem Lesen kann etwas dazugekommen sein.
+  const data = merge(await exportAll(), incoming);
+  const have = new Map((await allGames()).map((g) => [g.id, g]));
+  for (const g of data.games) if (!have.get(g.id)?.review) await tx('games', 'readwrite', (s) => s.put(g));
+  for (const id of data.meta.deleted ?? []) if (have.has(id)) await tx('games', 'readwrite', (s) => s.delete(id));
+  for (const k of SYNCED) if (data.meta[k] !== undefined) await tx('meta', 'readwrite', (s) => s.put(data.meta[k], k));
+}
+export async function importData(data) {
+  await applyData(check(data));
+  store.onChange?.();
 }
 export async function clearAll() {
   await tx('games', 'readwrite', (s) => s.clear());

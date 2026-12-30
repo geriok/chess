@@ -4,6 +4,7 @@ import { evaluate, positions, review } from './analysis.js';
 import { updateRating } from './rating.js';
 import { allGames, deleteGame, getGame, getMeta, putGame, setMeta } from './store.js';
 import { mean } from './util.js';
+import { PLACEMENT_GAMES, inPlacement, placementGames, placementRating } from './placement.js';
 
 export const events = new EventTarget();
 const emit = (type, detail) => events.dispatchEvent(new CustomEvent(type, { detail }));
@@ -44,11 +45,19 @@ async function run(id) {
   game.review = review(game, evals, await openings());
   const own = game.review[game.color];
   const profile = await getMeta('profile');
-  if (game.rated && profile) {
-    const before = { elo: profile.elo, sd: profile.sd };
+  const before = profile && { elo: profile.elo, sd: profile.sd };
+  if (profile && game.placement) {
+    // Testspiel: alle bisherigen gemeinsam auswerten. Gehört es zu einer alten Einstufung, zählt es nicht.
+    if (inPlacement(profile) && game.placement === profile.placement.id) {
+      const done = [...placementGames(await allGames(), profile), game];
+      const after = placementRating(profile.start, done.map((g) => ({ score: g.score, oppElo: mean(g.bots) || g.opponent, avgLoss: g.review[g.color].avgLoss, relevantMoves: g.review[g.color].relevantMoves })));
+      game.rating = { before: before.elo, after: after.elo };
+      await setMeta('profile', { ...profile, ...after, placement: { ...profile.placement, done: done.length >= PLACEMENT_GAMES }, updated: Date.now() });
+    }
+  } else if (game.rated && profile) {
     const after = updateRating(before, { score: game.score, oppElo: mean(game.bots) || before.elo, avgLoss: own.avgLoss, relevantMoves: own.relevantMoves });
     game.rating = { before: before.elo, after: after.elo };
-    await setMeta('profile', { ...profile, ...after });
+    await setMeta('profile', { ...profile, ...after, updated: Date.now() });
   }
   await putGame(game);
   emit('reviewed', { id });
