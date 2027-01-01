@@ -4,6 +4,7 @@ Wird von der App nach jeder Partie aktualisiert.
 
 | Wann | Farbe | Bot | Ergebnis | Genauigkeit | Rating danach |
 |---|---|---|---|---|---|
+| [2027-01-01 16:56](partien/2027-01-01_16-56_weiss_sieg_g1798818983254.json) | Weiss | 1384 | Sieg, Schachmatt | 96 % | – |
 | [2027-01-01 16:43](partien/2027-01-01_16-43_weiss_sieg_g1798818235845.json) | Weiss | 1324 | Sieg, Schachmatt | 83 % | – |
 | [2027-01-01 16:30](partien/2027-01-01_16-30_weiss_niederlage_g1798817430710.json) | Weiss | 1308 | Niederlage, Aufgabe | 79 % | – |
 | [2026-12-31 10:17](partien/2026-12-31_10-17_schwarz_sieg_g1798708660279.json) | Schwarz | 1330 | Sieg, Schachmatt | 81 % | – |
