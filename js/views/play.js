@@ -13,6 +13,7 @@ import { PLACEMENT_GAMES, inPlacement, newPlacement, placementGames, placementOp
 import { fileLine } from './file.js';
 import { mainWeakness, weaknessProfile } from '../weakness.js';
 import { markPly, moveChip, moveTable } from '../moves.js';
+import { addHelp, undoHelp } from '../help.js';
 import { badge, h, fill, segmented, sound } from '../ui.js';
 import { phaseOf, play } from '../tactics.js';
 import { VALUE, moveToUci, other, posKey, uciToMove } from '../util.js';
@@ -289,7 +290,7 @@ class Game {
     const earlier = this.state.live[i - 2]?.win ?? 50; // deine Chancen vor dem letzten Botzug
     const cls = classify({ fen: move.before, move, lines: before, isBest, loss, winBefore, winAfter, prevLoss: Math.max(0, winBefore - earlier), book });
     const prev = this.chess.history({ verbose: true })[i - 1] ?? null;
-    this.lesson = { cls, loss, move, ...lesson({ fen: move.before, move, prev, before, after, cls, missed: winAfter >= earlier - 5, phase: phaseOf(move.before, i), ply: i }) };
+    this.lesson = { cls, loss, move, ply: i, ...lesson({ fen: move.before, move, prev, before, after, cls, missed: winAfter >= earlier - 5, phase: phaseOf(move.before, i), ply: i }) };
     if (this.lesson.note) this.lesson.cls = 'decided';
     this.state.live[i] = { cls: this.lesson.cls, win: winAfter };
     this.save();
@@ -306,6 +307,7 @@ class Game {
     if (!l) return;
     const explainIt = () => {
       this.state.rated = false;
+      this.state.help = addHelp(this.state.help, { ply: l.ply, type: 'explain', uci: moveToUci(l.move) });
       l.open = true;
       this.save();
       this.drawCoach();
@@ -365,6 +367,7 @@ class Game {
     const line = play(fen, pv), move = line.moves[0];
     this.tip = { move, idea: bestIdea(fen, move, res.lines[0], line), steps: questions(fen, move) };
     this.drawCoach();
+    this.state.help = addHelp(this.state.help, { ply: this.state.moves.length, type: 'tip', uci: moveToUci(move) });
     this.seen = null;
     this.hintArrow = { uci: res.best, brush: 'blue' };
     this.save();
@@ -376,6 +379,8 @@ class Game {
     if (this.state.placement || !this.myTurn || this.state.moves.length < 2) return;
     this.thinking?.abort();
     this.seen = null;
+    const n = this.state.moves.length - 2;
+    this.state.help = addHelp(undoHelp(this.state.help, n), { ply: n, type: 'takeback', uci: this.state.moves[n] });
     for (let i = 0; i < 2; i++) { this.chess.undo(); this.state.moves.pop(); this.state.times.pop(); delete this.state.losses[this.state.moves.length]; delete this.state.live[this.state.moves.length]; }
     this.state.bots.pop();
     this.state.rated = false;

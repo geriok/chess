@@ -11,6 +11,7 @@ import { focusWeights, mainWeakness, tests, weaknessProfile } from '../js/weakne
 import { placementRating } from '../js/placement.js';
 import { OVERVIEW, changes, fileName, idOf, stateFile } from '../js/repofiles.js';
 import { check, merge } from '../js/merge.js';
+import { addHelp, countHelp, helpAt, undoHelp } from '../js/help.js';
 import { MOTIFS } from '../js/motifs.js';
 import { hangingText, lesson } from '../js/coach.js';
 import { leftHanging } from '../js/analysis.js';
@@ -203,4 +204,21 @@ test('Gratis stehen gelassene Figuren heissen nicht „Exzellent“', () => {
   assert.match(hangingText(left, false, 5), /gratis/);
   assert.equal(leftHanging({ fen, move, cls: 'excellent', winBefore: 50 }), null);
   assert.equal(leftHanging({ fen, move, cls: 'best', winBefore: 5 }), null);
+});
+
+test('Hilfen werden je Zug festgehalten', () => {
+  let help = addHelp(undefined, { ply: 4, type: 'tip', uci: 'g1f3' });
+  help = addHelp(help, { ply: 4, type: 'tip', uci: 'g1f3' }); // zweimal gedrückt zählt einmal
+  help = addHelp(help, { ply: 6, type: 'tip', uci: 'f1c4' });
+  help = addHelp(undoHelp(help, 4), { ply: 4, type: 'takeback', uci: 'b1c3' });
+  assert.deepEqual(countHelp(help), { tip: 2, takeback: 1 });
+  assert.deepEqual(helpAt({ help }, 4).map((h) => h.type), ['tip', 'takeback']);
+  assert.deepEqual(helpAt({ help }, 6), []);
+  assert.deepEqual(helpAt({}, 4), []);
+});
+
+test('Gleichwertiger Abtausch gilt nicht als weggezogener Schutz', () => {
+  const fen = '4k3/3n4/8/1B6/8/8/8/4K3 w - - 0 1';
+  const r = explain({ fen, move: new Chess(fen).move('Bxd7+'), prev: null, before: [{ cp: 300, win: 75, pv: ['e1d2'] }], after: [{ cp: 0, win: 50, pv: ['e8d7'] }], missed: false, phase: 'middlegame', ply: 30 });
+  assert.ok(!['lostDefender', 'badTrade', 'hungPiece'].includes(r.motif));
 });

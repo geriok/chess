@@ -218,7 +218,9 @@ export function explain({ fen, move, prev, before, after, missed, phase, ply }) 
     }
     if (!punish) return null;
     const gain = punish.captured ? exchangeAfter(punish) : 0;
-    if (gain >= 1) {
+    // Gleichwertiger Abtausch auf dem Zielfeld: Der Fehler liegt woanders
+    const evenTrade = punish.to === move.to && move.captured && VALUE[move.captured] >= gain;
+    if (gain >= 1 && !evenTrade) {
       const p = PIECE[punish.captured];
       if (punish.to === move.to && move.captured && VALUE[move.captured] - gain < 0) {
         return result('badTrade', `Du schlägst ${PIECE[move.captured].akk} ${PIECE[move.captured].akkName}, aber nach ${moveWords(punish)} verlierst du mehr, als du gewonnen hast.`);

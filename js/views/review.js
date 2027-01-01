@@ -8,6 +8,7 @@ import { badge, fill, fmtWhen, h, pct, segmented } from '../ui.js';
 import { markPly, miniBoard, moveChip, moveTable } from '../moves.js';
 import { evalText, mean, uciToMove } from '../util.js';
 import { play } from '../tactics.js';
+import { HELP, countHelp, helpAt } from '../help.js';
 import { winChart } from '../charts.js';
 import { hangingText, lesson } from '../coach.js';
 import { impactBar, lessonBody } from '../coachview.js';
@@ -248,6 +249,7 @@ class Review {
       own && h('p.shout', l.shout),
       l?.error ? lessonBody(l) : [h('p', note ?? coachText(p, own, this.review)), own && p.loss >= 1 && impactBar(l.impact)],
       info?.best && h('p.better', h('strong', 'Besser'), moveChip(info.best)),
+      own && helpLines(this.game, this.ply - 1, this.pos[this.ply - 1].fen),
       own && p.habits?.includes('fast') && h('p.small.muted.num', `Gespielt nach nur ${p.time.toLocaleString('de-DE')} s.`),
       error && h('div.actions',
         own && h('button.btn', { type: 'button', onclick: () => this.startRetry() }, 'Selbst versuchen'),
@@ -304,6 +306,7 @@ class Review {
           h('tr.hero', h('th', { scope: 'row' }, 'Genauigkeit'), h('td.num', pct(me.accuracy)), h('td.num', pct(bot.accuracy))),
           row('Gespielt wie', me.elo ? `~${Math.round(me.elo / 10) * 10}` : '–', game.bots.length ? `~${Math.round(mean(game.bots) / 10) * 10}` : '–'))),
       game.rating && h('p.num', `Rating ${Math.round(game.rating.before)} → ${Math.round(game.rating.after)} (${change >= 0 ? '+' : '−'}${Math.abs(change)})`),
+      helpSummary(game),
       h('h3', 'Entscheidende Momente'),
       key.length ? [legend(), h('div.moments', key.map((p) => {
         const d = describe(game, p.i);
@@ -327,6 +330,22 @@ class Review {
     document.removeEventListener('keydown', this.key);
     this.board.destroy();
   }
+}
+
+/** Welche Hilfe gab es bei diesem Zug? */
+function helpLines(game, ply, fen) {
+  return helpAt(game, ply).map(({ type, uci }) => {
+    const move = uci && play(fen, [uci]).moves[0];
+    const same = uci === game.moves[ply];
+    const text = type === 'tip' ? (same ? 'Tipp genommen und gespielt' : 'Tipp genommen, aber anders gespielt')
+      : type === 'takeback' ? 'Hier zurückgenommen, vorher gespielt' : same ? 'Erklärung angesehen' : 'Erklärung angesehen zum ersten Versuch';
+    return h('p.help.small', h('span', text), move && !(same && type !== 'takeback') && moveChip(move));
+  });
+}
+function helpSummary(game) {
+  const count = Object.entries(countHelp(game.help));
+  if (count.length) return h('p.muted', `Mit Hilfe gespielt: ${count.map(([t, n]) => `${n}× ${HELP[t]}`).join(', ')}. Deshalb ungewertet.`);
+  return game.rated === false && h('p.muted', 'Mit Hilfe gespielt, deshalb ungewertet.');
 }
 
 export const legend = () => h('p.legend.small', h('span.key.bad', 'dein Zug'), h('span.key.good', 'besser'));
