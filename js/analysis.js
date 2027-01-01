@@ -291,35 +291,104 @@ export function explain({ fen, move, prev, before, after, missed, phase, ply }) 
 
 export const sanLine = (moves) => moves.map(moveWords).join(', ');
 
-/** Kurze Begründung, warum der beste Zug gut ist. */
-export function bestIdea(fen, move, line, { moves }) {
-  if (!move) return '';
-  const san = moveWords(move);
-  if (line.mate > 0) return line.mate === 1 ? `${san} setzt sofort matt.` : `${san} führt zu Matt in ${line.mate}.`;
-  const parts = [];
-  if (move.captured) parts.push(exchangeAfter(move) >= 1 ? `gewinnt Material auf ${move.to}` : `tauscht auf ${move.to} ab`);
-  const fork = isFork(move);
-  if (fork) parts.push(`greift ${list(fork)} zugleich an`);
-  if (/^O-O/.test(move.san)) parts.push('bringt den König in Sicherheit und den Turm ins Spiel');
-  if (/\+$/.test(move.san) && !fork) parts.push('gibt Schach und zwingt den Gegner zu reagieren');
-  const passed = passTurn(fen);
-  if (passed && new Chess(passed).moves().some((m) => m.endsWith('#'))) parts.push('wehrt die Mattdrohung ab');
-  else if (passed && !move.captured) {
-    if (exchange(passed, move.from) >= 2) parts.push(`bringt ${PIECE[move.piece].akk} ${PIECE[move.piece].angegriffen} ${PIECE[move.piece].akkName} in Sicherheit`);
-    else {
-      const was = new Chess(passed).moves({ verbose: true }).filter((m) => m.captured && VALUE[m.captured] >= 3 && m.to !== move.from);
-      const saved = was.find((m) => exchange(passed, m.to) >= 2 && exchange(move.after, m.to) < 2);
-      if (saved) parts.push(`schützt ${PIECE[saved.captured].akk} ${atAkk(saved.captured, saved.to)}`);
+const HOME = { n: 'bg', b: 'cf' };
+/** Felder, auf die Linienfiguren und Springer von color ziehen können, je Standort. */
+function reach(fen, color) {
+  const own = fen.split(' ')[1] === color ? fen : passTurn(fen);
+  const out = new Map();
+  if (own) for (const m of new Chess(own).moves({ verbose: true })) if ('nbrq'.includes(m.piece)) out.set(m.from, (out.get(m.from) ?? 0) + 1);
+  return own && out;
+}
+const filePawns = (chess, file) => '12345678'.split('').map((r) => chess.get(file + r)).filter((p) => p?.type === 'p');
+function isPassed(chess, sq, color) {
+  const dir = color === 'w' ? 1 : -1;
+  for (const d of [-1, 0, 1]) {
+    const file = String.fromCharCode(sq.charCodeAt(0) + d);
+    for (let r = Number(sq[1]) + dir; r > 1 && r < 8; r += dir) {
+      const p = file >= 'a' && file <= 'h' && chess.get(file + r);
+      if (p && p.type === 'p' && p.color !== color) return false;
     }
   }
-  if (!parts.length) {
-    if (swingOf(fen, moves, move.color) >= 1) return `${san} gewinnt ein paar Züge später Material.`;
-    if ('nb'.includes(move.piece) && move.from[1] === (move.color === 'w' ? '1' : '8')) parts.push('entwickelt eine Figur');
-    else if (move.piece === 'p' && 'de'.includes(move.to[0]) && '45'.includes(move.to[1])) parts.push('kämpft um das Zentrum');
-    else if (move.piece === 'p' && /^[a-h][67]$/.test(move.to) && move.color === 'w' || move.piece === 'p' && /^[a-h][23]$/.test(move.to) && move.color === 'b') parts.push('bringt den Bauern näher zur Umwandlung');
-    else if (move.piece === 'r') parts.push('stellt den Turm aktiver');
-    else if (move.piece === 'k') parts.push('stellt den König besser');
-    else return `${san} hält die Stellung am besten zusammen.`;
+  return true;
+}
+const toCentre = (sq) => Math.max(Math.abs(sq.charCodeAt(0) - 100.5), Math.abs(Number(sq[1]) - 4.5));
+
+/**
+ * Was leistet dieser Zug konkret? Wichtigstes zuerst, als Satzteile („gewinnt …“).
+ * ahead = verrät, was noch kommt (Drohung, Plan). Das zeigt das Spiel in gewerteten Partien nicht von selbst.
+ */
+export function moveReasons(fen, move, line, { moves = [] } = {}) {
+  const me = move.color;
+  const out = [];
+  const add = (text, ahead = false) => out.push({ text, ahead });
+  const checks = /[+#]$/.test(move.san);
+  if (move.san.endsWith('#')) { add('setzt matt'); return out; }
+  if (line?.mate > 0) add(`führt zu Matt in ${line.mate}`, true);
+  const before = new Chess(fen), after = new Chess(move.after);
+  if (before.inCheck()) add(move.piece === 'k' ? 'bringt den König aus dem Schach' : 'wehrt das Schach ab');
+  if (move.promotion) add(`verwandelt den Bauern in ${move.promotion === 'q' ? 'eine Dame' : `einen ${PIECE[move.promotion].akkName}`}`);
+  if (move.captured) {
+    const gain = exchangeAfter(move), p = PIECE[move.captured];
+    if (gain >= VALUE[move.captured]) add(`schlägt ${p.akk} ${p.akkName} auf ${move.to} gratis (+${VALUE[move.captured]})`);
+    else if (gain >= 1) add(`gewinnt beim Schlagen auf ${move.to} Material (+${gain})`);
+    else if (gain === 0) add(`tauscht auf ${move.to} gleichwertig ab`);
+    else add(`opfert auf ${move.to} Material`);
   }
-  return `${san} ${parts.slice(0, 2).join(' und ')}.`;
+  const fork = isFork(move);
+  if (fork) add(`greift ${list(fork)} zugleich an`, true);
+  const pin = pinOrSkewer(move);
+  if (pin) add(`${pin.kind === 'pin' ? 'fesselt' : 'spiesst'} ${PIECE[pin.front.type].akk} ${atAkk(pin.front.type, pin.front.square)}${pin.kind === 'pin' ? '' : ' auf'}`, true);
+  if (/^O-O/.test(move.san)) add('bringt den König in Sicherheit und den Turm ins Spiel');
+
+  const passed = passTurn(fen);
+  if (passed) {
+    const threats = new Chess(passed).moves({ verbose: true });
+    if (threats.some((m) => m.san.endsWith('#')) && !after.moves().some((m) => m.endsWith('#'))) add('wehrt eine Mattdrohung ab');
+    if (!move.captured && move.piece !== 'k' && exchange(passed, move.from) >= 2 && exchange(move.after, move.to) < 2) {
+      add(`bringt ${PIECE[move.piece].akk} ${PIECE[move.piece].angegriffen} ${PIECE[move.piece].akkName} in Sicherheit`);
+    }
+    const saved = threats.find((m) => m.captured && VALUE[m.captured] >= 3 && m.to !== move.from && exchange(passed, m.to) >= 2 && exchange(move.after, m.to) < 2);
+    if (saved) add(`schützt ${PIECE[saved.captured].akk} ${atAkk(saved.captured, saved.to)}`);
+  }
+  const next = checks ? null : passTurn(move.after);
+  if (next && !fork && exchange(move.after, move.to) === 0) {
+    const hits = new Chess(next).moves({ verbose: true }).filter((m) => m.captured && VALUE[m.captured] >= 3)
+      .filter((m) => exchange(next, m.to) >= 2 && exchange(fen, m.to) < 2).sort((a, b) => VALUE[b.captured] - VALUE[a.captured]);
+    if (hits.length) add(`droht, ${PIECE[hits[0].captured].akk} ${atAkk(hits[0].captured, hits[0].to)} zu schlagen`, true);
+  }
+  if (checks && !fork) add('gibt Schach');
+
+  const home = me === 'w' ? '1' : '8';
+  if (HOME[move.piece]?.includes(move.from[0]) && move.from[1] === home) add('entwickelt eine Figur');
+  if (move.piece === 'p') {
+    if (isPassed(after, move.to, me) && phaseOf(fen, 99) === 'endgame' && !move.promotion) add('bringt den Freibauern näher zur Umwandlung');
+    else if ('de'.includes(move.to[0]) && '45'.includes(move.to[1]) && phaseOf(fen, 0) === 'opening') add('kämpft um das Zentrum');
+  }
+  if (move.piece === 'r' && move.from[0] !== move.to[0]) {
+    const pawns = filePawns(after, move.to[0]);
+    if (!pawns.length) add(`stellt den Turm auf die offene ${move.to[0]}-Linie`);
+    else if (!pawns.some((p) => p.color === me)) add(`stellt den Turm auf die halboffene ${move.to[0]}-Linie`);
+  }
+  if (move.piece === 'k' && phaseOf(fen, 99) === 'endgame' && toCentre(move.to) < toCentre(move.from)) add('bringt den König näher ins Zentrum');
+  if (out.length < 2 && !move.captured) {
+    const a = reach(fen, me), b = reach(move.after, me);
+    if (a && b) {
+      const own = (b.get(move.to) ?? 0) - (a.get(move.from) ?? 0);
+      if (a.has(move.from) && own >= 2) add(`gibt ${move.piece === 'q' ? 'der' : 'dem'} ${PIECE[move.piece].akkName} mehr Felder (${a.get(move.from)} → ${b.get(move.to)})`);
+      const freed = [...b].filter(([sq]) => sq !== move.to && after.get(sq)?.type !== 'n').map(([sq, n]) => [sq, n - (a.get(sq) ?? 0)]).sort((x, y) => y[1] - x[1])[0];
+      if (freed?.[1] >= 2) add(`macht Platz für ${PIECE[after.get(freed[0]).type].akk} ${atAkk(after.get(freed[0]).type, freed[0])}`);
+    }
+  }
+  if (!out.length) {
+    if (swingOf(fen, moves, me) >= 1) add(`gewinnt ein paar Züge später Material: ${sanLine(moves.slice(1, 3))}`, true);
+    else if (moves[2]) add(`bereitet ${moveWords(moves[2])} vor`, true);
+  }
+  return out;
+}
+
+/** Kurze Begründung, warum der beste Zug gut ist. */
+export function bestIdea(fen, move, line, played) {
+  if (!move) return '';
+  const reasons = moveReasons(fen, move, line, played).slice(0, 2).map((r) => r.text);
+  return `${moveWords(move)} ${reasons.length ? reasons.join(' und ') : 'ist hier einfach am genauesten'}.`;
 }

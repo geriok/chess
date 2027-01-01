@@ -3,7 +3,7 @@
 import { Chess } from '../vendor/chessjs/chess.js';
 import { PIECE, VALUE, evalText, moveWords, other } from './util.js';
 import { exchange, exchangeAfter, material, passTurn, play } from './tactics.js';
-import { ERRORS, bestIdea, explain, leftHanging } from './analysis.js';
+import { ERRORS, bestIdea, explain, leftHanging, moveReasons } from './analysis.js';
 import { MOTIFS } from './motifs.js';
 
 const LINES = {
@@ -124,7 +124,7 @@ export function thinking({ fen, move, before, after, motif, idea }) {
   const reply = after[0];
   const punish = play(move.after, reply.pv.slice(0, 1)).moves[0];
   const key = keyQuestion(motif, { fen, move, best, punish });
-  const answer = !punish ? 'Danach ist die Partie vorbei.' : bestIdea(move.after, punish, reply, play(move.after, reply.pv)).replace('hält die Stellung am besten zusammen', 'ist für ihn am stärksten');
+  const answer = !punish ? 'Danach ist die Partie vorbei.' : bestIdea(move.after, punish, reply, play(move.after, reply.pv));
   const steps = [
     { id: 'threat', q: 'Was greift er gerade an?', a: threats(fen, move.color) },
     { id: 'capture', q: 'Was bringt mir Schach oder Schlagen?', a: captures(fen, best, key === 'capture') },
@@ -136,11 +136,29 @@ export function thinking({ fen, move, before, after, motif, idea }) {
   return steps.map((s) => ({ ...s, key: s.id === key }));
 }
 
-/** Die ersten beiden Fragen für einen Tipp, bevor gezogen wurde. */
-export const questions = (fen, best) => [
-  { q: 'Was greift er gerade an?', a: threats(fen, best.color) },
-  { q: 'Was bringt mir Schach oder Schlagen?', a: captures(fen, best, false) },
-];
+/** Ein Tipp: Zug, Gründe und die Frage, mit der man selbst darauf kommt. */
+export function tip(fen, line) {
+  const played = play(fen, line.pv);
+  const move = played.moves[0];
+  const reasons = moveReasons(fen, move, line, played).slice(0, 3);
+  const key = keyQuestion('missedTactic', { fen, move, best: move });
+  const step = {
+    capture: { q: 'Was bringt mir Schach oder Schlagen?', a: captures(fen, move, false) },
+    threat: { q: 'Was greift er gerade an?', a: threats(fen, move.color) },
+    plan: { q: 'Nichts brennt. Was verbessert meine Stellung?', a: 'Such die Figur, die am wenigsten tut, oder einen Zug, der etwas droht.' },
+  }[key];
+  return { move, reasons, step, win: line.win };
+}
+
+/** Warum war ein guter Zug gut, und gab es noch etwas Besseres? */
+function praise({ fen, move, before, after, isBest, loss }) {
+  const reasons = moveReasons(fen, move, { ...after[0], mate: after[0].mate < 0 ? -after[0].mate : undefined }, { moves: [move, ...play(move.after, after[0].pv).moves] });
+  const gap = before[1] ? before[0].win - before[1].win : 0;
+  if (isBest && gap >= 10) reasons.unshift({ text: `war der einzige gute Zug: Der zweitbeste kostet ${Math.round(gap)} % Gewinnchance`, ahead: false });
+  const best = play(fen, before[0].pv).moves[0];
+  const alt = !isBest && loss >= 2 && best ? { move: best, idea: bestIdea(fen, best, before[0], play(fen, before[0].pv)) } : null;
+  return { reasons: reasons.slice(0, 3), alt };
+}
 
 /**
  * Vollständige Lektion zu einem eigenen Zug.
@@ -156,10 +174,11 @@ export function lesson(p) {
     evalBefore: evalText(before[0], 'w'), evalAfter: evalText(after[0], 'b'),
   };
   if (!ERRORS.includes(cls)) {
+    const good = praise({ fen, move, before, after, isBest, loss: winBefore - winAfter });
     const left = leftHanging({ fen, move, cls, winBefore });
     return left
-      ? { shout: winBefore > 50 ? 'Geht sich aus, aber nur, weil du so weit vorne bist!' : 'Rechnerisch egal. Zum Lernen nicht!', note: hangingText(left, true, winBefore), impact, error: false }
-      : { shout: shout(cls, null, ply), impact, error: false };
+      ? { shout: winBefore > 50 ? 'Geht sich aus, aber nur, weil du so weit vorne bist!' : 'Rechnerisch egal. Zum Lernen nicht!', note: hangingText(left, true, winBefore), impact, error: false, reasons: [], alt: null }
+      : { shout: shout(cls, null, ply), impact, error: false, ...good };
   }
   const { motif, text, idea } = explain(p);
   const played = ledger(fen, [move, ...play(move.after, after[0].pv).moves], me);

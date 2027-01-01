@@ -3,9 +3,9 @@ import { Board } from '../board.js';
 import { Aborted } from '../engine.js';
 import { botMove } from '../bot.js';
 import { botTarget, CHALLENGE, START_SD } from '../rating.js';
-import { CLASSES, bestIdea, classify, relevant, terminalLine } from '../analysis.js';
-import { lesson, questions } from '../coach.js';
-import { impactBar, lessonBody } from '../coachview.js';
+import { CLASSES, classify, relevant, terminalLine } from '../analysis.js';
+import { lesson, tip } from '../coach.js';
+import { impactBar, lessonShort, praiseBody, tipBody } from '../coachview.js';
 import { analyseLater, engine, events, openings, progressOf } from '../services.js';
 import { allGames, getMeta, setMeta, putGame, getGame } from '../store.js';
 import { MOTIFS } from '../motifs.js';
@@ -15,7 +15,7 @@ import { mainWeakness, weaknessProfile } from '../weakness.js';
 import { markPly, moveChip, moveTable } from '../moves.js';
 import { addHelp, undoHelp } from '../help.js';
 import { badge, h, fill, segmented, sound } from '../ui.js';
-import { phaseOf, play } from '../tactics.js';
+import { phaseOf } from '../tactics.js';
 import { VALUE, moveToUci, other, posKey, uciToMove } from '../util.js';
 
 const LEVELS = [
@@ -302,8 +302,7 @@ class Game {
   drawCoach() {
     const l = this.lesson, t = this.tip;
     this.coach.hidden = !l && !t;
-    if (t) return fill(this.coach, h('div.coach-head', h('strong', 'Tipp'), moveChip(t.move)), h('p', t.idea),
-      h('ol.think', t.steps.map((s) => h('li', h('strong', s.q), h('span', s.a)))));
+    if (t) return fill(this.coach, tipBody(t));
     if (!l) return;
     const explainIt = () => {
       this.state.rated = false;
@@ -313,13 +312,16 @@ class Game {
       this.drawCoach();
       this.panel();
     };
+    // In gewerteten Partien steht von selbst nur da, was der Zug schon erreicht hat
+    const full = l.open || !this.state.rated;
+    const more = l.error ? !l.open : !full && !l.note && (l.alt || l.reasons.some((r) => r.ahead));
     fill(this.coach,
       h('div.coach-head', badge(l.cls, CLASSES[l.cls].glyph, CLASSES[l.cls].label), h('strong', CLASSES[l.cls].label), moveChip(l.move)),
       h('p.shout', l.shout),
       l.note && this.state.rated === false && h('p', l.note),
-      l.open ? lessonBody(l) : l.loss >= 1 && impactBar(l.impact),
-      l.error && !l.open && h('div.actions', h('button.btn', { type: 'button', onclick: explainIt }, 'Erklär mir das')),
-      l.error && !l.open && this.state.rated && h('p.small.muted', 'Die Erklärung verrät dir, was droht. Danach zählt die Partie nicht mehr fürs Rating.'));
+      l.error && l.open ? lessonShort(l, this.state.color) : [!l.error && !l.note && praiseBody(l, full), l.loss >= 1 && impactBar(l.impact)],
+      more && h('div.actions', h('button.btn', { type: 'button', onclick: explainIt }, l.error ? 'Erklär mir das' : 'Mehr dazu')),
+      more && this.state.rated && h('p.small.muted', 'Das verrät dir, was droht oder geplant ist. Danach zählt die Partie nicht mehr fürs Rating.'));
   }
 
   outcome() {
@@ -363,11 +365,9 @@ class Game {
     this.state.rated = false;
     const res = await engine().analyse(this.chess.fen(), { depth: 14, signal: this.life.signal }).catch(() => null);
     if (!res?.lines.length || !this.myTurn) return;
-    const fen = this.chess.fen(), { pv } = res.lines[0];
-    const line = play(fen, pv), move = line.moves[0];
-    this.tip = { move, idea: bestIdea(fen, move, res.lines[0], line), steps: questions(fen, move) };
+    this.tip = tip(this.chess.fen(), res.lines[0]);
     this.drawCoach();
-    this.state.help = addHelp(this.state.help, { ply: this.state.moves.length, type: 'tip', uci: moveToUci(move) });
+    this.state.help = addHelp(this.state.help, { ply: this.state.moves.length, type: 'tip', uci: moveToUci(this.tip.move) });
     this.seen = null;
     this.hintArrow = { uci: res.best, brush: 'blue' };
     this.save();

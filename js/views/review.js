@@ -1,6 +1,6 @@
 import { Chess } from '../../vendor/chessjs/chess.js';
 import { Board, evalBar } from '../board.js';
-import { CLASSES, ERRORS, SERIOUS, describe, leftHanging, lessonInput, positions, terminalLine } from '../analysis.js';
+import { CLASSES, ERRORS, SERIOUS, describe, leftHanging, lessonInput, moveReasons, positions, terminalLine } from '../analysis.js';
 import { MOTIFS } from '../motifs.js';
 import { analyseLater, engine, events, progressOf } from '../services.js';
 import { getGame } from '../store.js';
@@ -11,7 +11,7 @@ import { play } from '../tactics.js';
 import { HELP, countHelp, helpAt } from '../help.js';
 import { winChart } from '../charts.js';
 import { hangingText, lesson } from '../coach.js';
-import { impactBar, lessonBody } from '../coachview.js';
+import { impactBar, lessonBody, praiseBody, reasonList } from '../coachview.js';
 
 const PHASES = { opening: 'Eröffnung', middlegame: 'Mittelspiel', endgame: 'Endspiel' };
 
@@ -161,6 +161,12 @@ class Review {
     return left ? { cls: 'decided', note: hangingText(left, p.color === this.me, p.winBefore) } : { cls: p.cls, note: null };
   }
 
+  /** Was will der Bot mit seinem Zug? */
+  reasons(i) {
+    const { move } = this.pos[i + 1];
+    return moveReasons(this.pos[i].fen, move, null, { moves: [move, ...play(move.after, this.review.evals[i + 1][0].pv).moves] }).slice(0, 2);
+  }
+
   show() {
     const { fen, last } = this.view;
     const p = !this.variation && !this.retry && this.ply > 0 ? this.review.plies[this.ply - 1] : null;
@@ -247,7 +253,7 @@ class Review {
       h('div.coach-head', badge(cls, c.glyph, c.label), h('strong', own ? 'Du' : 'Bot'), moveChip(this.pos[this.ply].move), h('span', c.label),
         p.loss >= 1 && h('span.num.muted', `−${Math.round(p.loss)} %`)),
       own && h('p.shout', l.shout),
-      l?.error ? lessonBody(l) : [h('p', note ?? coachText(p, own, this.review)), own && p.loss >= 1 && impactBar(l.impact)],
+      l?.error ? lessonBody(l) : [h('p', note ?? coachText(p, own, this.review)), !note && (own ? praiseBody(l) : !error && reasonList(this.reasons(this.ply - 1))), own && p.loss >= 1 && impactBar(l.impact)],
       info?.best && h('p.better', h('strong', 'Besser'), moveChip(info.best)),
       own && helpLines(this.game, this.ply - 1, this.pos[this.ply - 1].fen),
       own && p.habits?.includes('fast') && h('p.small.muted.num', `Gespielt nach nur ${p.time.toLocaleString('de-DE')} s.`),

@@ -13,8 +13,8 @@ import { OVERVIEW, changes, fileName, idOf, stateFile } from '../js/repofiles.js
 import { check, merge } from '../js/merge.js';
 import { addHelp, countHelp, helpAt, undoHelp } from '../js/help.js';
 import { MOTIFS } from '../js/motifs.js';
-import { hangingText, lesson } from '../js/coach.js';
-import { leftHanging } from '../js/analysis.js';
+import { hangingText, lesson, tip } from '../js/coach.js';
+import { leftHanging, moveReasons } from '../js/analysis.js';
 import { evalText } from '../js/util.js';
 
 test('UCI-Zeilen werden gelesen, Schranken ignoriert', () => {
@@ -221,4 +221,18 @@ test('Gleichwertiger Abtausch gilt nicht als weggezogener Schutz', () => {
   const fen = '4k3/3n4/8/1B6/8/8/8/4K3 w - - 0 1';
   const r = explain({ fen, move: new Chess(fen).move('Bxd7+'), prev: null, before: [{ cp: 300, win: 75, pv: ['e1d2'] }], after: [{ cp: 0, win: 50, pv: ['e8d7'] }], missed: false, phase: 'middlegame', ply: 30 });
   assert.ok(!['lostDefender', 'badTrade', 'hungPiece'].includes(r.motif));
+});
+
+test('Gute Züge und Tipps bekommen konkrete Gründe', () => {
+  const why = (fen, san) => moveReasons(fen, new Chess(fen).move(san), null).map((r) => r.text).join('|');
+  assert.match(why('4k3/8/8/3n4/8/4N3/8/4K3 w - - 0 1', 'Nxd5'), /schlägt den Springer auf d5 gratis \(\+3\)/);
+  assert.match(why('r3k3/8/8/3N4/8/8/8/4K3 w - - 0 1', 'Nc7+'), /zugleich an/);
+  assert.match(why('4k3/8/8/4p3/3N4/8/8/4K3 w - - 0 1', 'Nf3'), /angegriffenen Springer in Sicherheit/);
+  assert.match(why('4k3/p7/8/8/8/8/P7/R3K3 w - - 0 1', 'Rd1'), /offene d-Linie/);
+  assert.doesNotMatch(why('4k3/8/8/8/8/8/8/3NK3 w - - 0 1', 'Ne3'), /entwickelt/); // d1 ist kein Startfeld
+  const t = tip('4k2r/8/8/5n2/6Q1/8/8/4K3 w - - 0 1', { cp: 900, win: 96, pv: ['g4f5'] });
+  assert.match(t.step.q, /Schlagen/);
+  // Drohungen verrät das Spiel in gewerteten Partien nicht von selbst
+  const r = moveReasons('4k3/8/2n5/8/8/8/4B3/4K3 w - - 0 1', new Chess('4k3/8/2n5/8/8/8/4B3/4K3 w - - 0 1').move('Bb5'), null);
+  assert.ok(r.some((x) => x.ahead && /fesselt/.test(x.text)));
 });
